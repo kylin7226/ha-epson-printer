@@ -1,18 +1,25 @@
 {
   "config": {
     "step": {
-      "user": {
+      "manual_ip": {
+        "title": "手动输入 IP",
+        "description": "输入打印机在局域网中的 IP 地址（可在打印机面板的网络设置中查看）。",
         "data": {
-          "host": "主机地址",
-          "name": "名称",
-          "scheme": "协议",
-          "port": "端口"
+          "host": "主机地址"
+        }
+      },
+      "select_printer": {
+        "title": "选择打印机",
+        "description": "在局域网中发现 {count} 台爱普生打印机。",
+        "data": {
+          "printer": "打印机"
         }
       }
     },
     "error": {
       "cannot_connect": "无法连接到打印机",
-      "unknown": "发生未知错误"
+      "unknown": "发生未知错误",
+      "no_unique_id": "无法读取该打印机的序列号或 IPP UUID，无法生成稳定的唯一 ID（换 IP 后会导致实体重复），因此拒绝添加。请确认打印机型号受支持、Web 界面可访问。"
     },
     "abort": {
       "already_configured": "该打印机已配置"
@@ -22,7 +29,7 @@
     "step": {
       "init": {
         "data": {
-          "scan_interval": "轮询间隔（秒）",
+          "scan_interval": "轮询间隔（分钟）。打印机离线时只检查状态页，间隔为此值的 2 倍。",
           "convert_office": "转换 Office 文档（需安装 LibreOffice）",
           "soffice_path": "LibreOffice 可执行文件路径"
         }
@@ -31,6 +38,13 @@
   },
   "entity": {
     "sensor": {
+      "connection_status": {
+        "name": "连接状态",
+        "state": {
+          "online": "在线",
+          "offline": "离线"
+        }
+      },
       "pages_total": { "name": "已打印页数" },
       "pages_bw": { "name": "黑白页数" },
       "pages_color": { "name": "彩色页数" },
@@ -74,21 +88,30 @@
       "name": "打印文本",
       "description": "通过 RAW 端口 9100 发送文本进行打印。",
       "fields": {
-        "text": { "name": "文本内容", "description": "要打印的文本内容。" }
+        "text": {
+          "name": "文本内容",
+          "description": "要打印的文本内容。"
+        }
       }
     },
     "print_file": {
       "name": "打印文件",
       "description": "通过 RAW 端口 9100 打印文件（PDF、图片等）。",
       "fields": {
-        "filepath": { "name": "文件路径", "description": "HA 服务器上的绝对文件路径。" }
+        "filepath": {
+          "name": "文件路径",
+          "description": "HA 服务器上的绝对文件路径。"
+        }
       }
     },
     "clean_printhead": {
       "name": "清洗打印头",
       "description": "运行打印头清洗程序。",
       "fields": {
-        "deep": { "name": "深度清洗", "description": "是否运行深度清洗。" }
+        "deep": {
+          "name": "深度清洗",
+          "description": "是否运行深度清洗。"
+        }
       }
     },
     "nozzle_check": {
@@ -99,8 +122,14 @@
       "name": "通过 IPP 打印文件",
       "description": "通过 IPP（支持 JPEG、PNG、PDF）提交打印任务。",
       "fields": {
-        "file_path": { "name": "文件路径", "description": "HA 服务器上的绝对文件路径，支持 JPEG、PNG、PDF（取决于打印机）。" },
-        "job_name": { "name": "任务名称", "description": "打印机队列中显示的可选任务名。" }
+        "file_path": {
+          "name": "文件路径",
+          "description": "HA 服务器上的绝对文件路径，支持 JPEG、PNG、PDF（取决于打印机）。"
+        },
+        "job_name": {
+          "name": "任务名称",
+          "description": "打印机队列中显示的可选任务名。"
+        }
       }
     },
     "initialize": {
@@ -111,9 +140,18 @@
       "name": "打印",
       "description": "统一打印入口。提供纯文本或 HA 服务器上的绝对文件路径。文本、图片和 PDF 会自动路由（文本走 RAW，PDF/图片走 IPP）。在集成选项中开启“转换 Office 文档”后，Office 文档（Word/Excel/PowerPoint 等）会先转为 PDF 再打印。",
       "fields": {
-        "content": { "name": "内容", "description": "要打印的文本，或 HA 服务器上的绝对文件路径。" },
-        "content_type": { "name": "内容类型", "description": "auto：自动判别；text：强制文本；file：强制按文件路径处理。" },
-        "job_name": { "name": "任务名称", "description": "打印机队列中显示的可选任务名（仅 IPP）。" }
+        "content": {
+          "name": "内容",
+          "description": "要打印的文本，或 HA 服务器上的绝对文件路径。"
+        },
+        "content_type": {
+          "name": "内容类型",
+          "description": "auto：自动判别；text：强制文本；file：强制按文件路径处理。"
+        },
+        "job_name": {
+          "name": "任务名称",
+          "description": "打印机队列中显示的可选任务名（仅 IPP）。"
+        }
       }
     }
   }

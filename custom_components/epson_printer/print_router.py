@@ -16,7 +16,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-from typing import Optional
 
 from .control import EpsonPrinterControl
 from .ipp_client import EpsonIppClient
@@ -26,8 +25,19 @@ _LOGGER = logging.getLogger(__name__)
 # Office / document formats that LibreOffice can convert to PDF.
 OFFICE_EXTS = frozenset(
     {
-        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
-        ".odt", ".ods", ".odp", ".rtf", ".html", ".htm", ".txt",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".odt",
+        ".ods",
+        ".odp",
+        ".rtf",
+        ".html",
+        ".htm",
+        ".txt",
     }
 )
 IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"})
@@ -62,23 +72,17 @@ def looks_like_path(content: str) -> bool:
     if ("/" in content or "\\" in content) and "." in basename:
         return True
     ext = os.path.splitext(content)[1].lower()
-    if ext and (ext in OFFICE_EXTS or ext in IMAGE_EXTS or ext == PDF_EXT):
-        return True
-    return False
+    return bool(ext and (ext in OFFICE_EXTS or ext in IMAGE_EXTS or ext == PDF_EXT))
 
 
-def convert_office_to_pdf(
-    src_path: str, soffice: str = DEFAULT_SOFFICE
-) -> Optional[str]:
+def convert_office_to_pdf(src_path: str, soffice: str = DEFAULT_SOFFICE) -> str | None:
     """Convert an Office document to PDF using LibreOffice headless.
 
     Returns the path to the generated PDF, or ``None`` on any failure
     (LibreOffice missing, conversion error, or no output produced).
     """
     if shutil.which(soffice) is None and not os.path.exists(soffice):
-        _LOGGER.error(
-            "LibreOffice (%s) not found; cannot convert %s", soffice, src_path
-        )
+        _LOGGER.error("LibreOffice (%s) not found; cannot convert %s", soffice, src_path)
         return None
     out_dir = tempfile.mkdtemp(prefix="epson_office_")
     try:
@@ -95,9 +99,10 @@ def convert_office_to_pdf(
             capture_output=True,
             text=True,
             timeout=CONVERT_TIMEOUT,
+            check=False,
         )
-    except (OSError, subprocess.SubprocessError) as err:
-        _LOGGER.error("LibreOffice conversion failed for %s: %s", src_path, err)
+    except (OSError, subprocess.SubprocessError):
+        _LOGGER.exception("LibreOffice conversion failed for %s", src_path)
         return None
     if proc.returncode != 0:
         _LOGGER.error(
@@ -107,9 +112,7 @@ def convert_office_to_pdf(
             proc.stderr,
         )
         return None
-    pdf_path = os.path.join(
-        out_dir, os.path.splitext(os.path.basename(src_path))[0] + ".pdf"
-    )
+    pdf_path = os.path.join(out_dir, os.path.splitext(os.path.basename(src_path))[0] + ".pdf")
     if not os.path.exists(pdf_path):
         _LOGGER.error("LibreOffice did not produce %s", pdf_path)
         return None
@@ -120,7 +123,7 @@ def route_print(
     host: str,
     content: str,
     content_type: str = "auto",
-    job_name: Optional[str] = None,
+    job_name: str | None = None,
     convert_office: bool = False,
     soffice: str = DEFAULT_SOFFICE,
     ipp_port: int = 631,
@@ -141,9 +144,7 @@ def route_print(
         {"ok": bool, "channel": str, "job_id": int | None, "note": str}
     """
     # ── Text path ──────────────────────────────────────────────────────────
-    is_text = content_type == "text" or (
-        content_type == "auto" and not looks_like_path(content)
-    )
+    is_text = content_type == "text" or (content_type == "auto" and not looks_like_path(content))
     if is_text:
         ok = EpsonPrinterControl(host, raw_port).print_text(content)
         return {"ok": ok, "channel": "raw_text", "job_id": None, "note": ""}

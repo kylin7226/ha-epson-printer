@@ -30,7 +30,8 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
   - 打印 Office 文档（Word / Excel 等，经 LibreOffice 转 PDF）
   - 清洗打印头（轻 / 深度）
   - 喷嘴检查图案
-- **⏱️ 可配置轮询间隔** —— 默认 5 分钟，最小 30 秒
+- **⏱️ 自适应轮询间隔** —— 在线时按选项里配置的间隔（默认 5 分钟）**全量**拉取；离线时自动放慢到该间隔的 **2 倍**（默认 10 分钟），且只探测状态页（不查维护页、不查 IPP），恢复在线后立刻切回
+- **📴 离线友好** —— 打印机没开机 / 待机 / 掉线时**不会**变成「不可用」、也不会刷错误日志：所有实体保持最后一次读到的数值（墨量、页数等），只有「连接状态」实体从「在线」转为「离线」，并记录上线 / 离线的时间点
 - **🔍 自动发现** —— 支持 mDNS / zeroconf 局域网发现，也可手动输入 IP
 - **🎨 官方品牌图标** —— 采用爱普生官方图标（`brand/icon.png`、`brand/logo.png`）
 
@@ -49,7 +50,26 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 | 其他型号 | ✅ | ✅ | ✅ | 视情况 | ✅ |
 
 > **注意**：消费级打印机可能不支持全部 IPP 属性（如 `printer-state`、`queued-job-count`）。
-> 缺失的属性会优雅地回退为 `unavailable` —— 即使没有 IPP，集成也能完整工作。
+> 缺失的属性会优雅地回退为 `unknown` —— 即使没有 IPP，集成也能完整工作。
+
+---
+
+## 📴 离线行为（重要）
+
+打印机不是常在线设备（会关机、待机、掉 Wi-Fi），因此本集成把「离线」当作**正常状态**处理：
+
+| 情况 | 表现 |
+|------|------|
+| 打印机离线 | 所有实体**保持可用**，显示**最后一次成功读取的数值**（墨量、页数、序列号等） |
+| 轮询节奏 | 在线按选项配置（默认 **5 分钟**，全量：状态页 + 维护页 + IPP，并发）→ 离线 **2 倍间隔**（默认 10 分钟，只探状态页，维护页/IPP 不查询、沿用缓存）→ 恢复后立刻切回并做一次全量刷新 |
+| 连接状态实体 | `sensor.xxx_connection_status` 从 `在线` 变为 **`离线`**，属性记录 `last_success`（最后成功读取）、`last_online`（最后上线）、`last_offline`（最后离线）三个时间点 |
+| `ipp_state` | 显示 `offline`（不会显示已经过期的 `idle`） |
+| 日志 | 离线时只在**首次**掉线时写一条 `info`，之后不再刷屏，**不会**出现 `error`/`UpdateFailed` |
+| HA 重启时打印机正好离线 | 从 `.storage` 缓存恢复最后一次的墨量等数值**以及离线时间点**，实体照常创建 |
+| 重启后首次上线 | 自动重载一次集成，补齐依赖机型数据的实体（墨量颜色、分项计数、诊断） |
+| 打印机重新上线 | 自动恢复刷新，日志记录一条 `info`（back online） |
+
+> 也就是说：状态是**「不可用(error)」→「离线」**的转变 —— 掉线不再是一个错误，而只是一个状态，历史数值不会丢失。
 
 ---
 
@@ -100,13 +120,27 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 
 | 选项 | 默认值 | 说明 |
 |-------|---------|-------------|
-| **轮询间隔** | `300` | 刷新间隔（秒），最小 30 |
+| **轮询间隔** | `5` | **在线时**的刷新间隔（分钟，可配 1–60）；**离线时自动按此值的 2 倍探测**，且只查状态页 |
 | **转换 Office 文档** | 关闭 | 开启后可用 `print` 服务打印 Word/Excel（需安装 LibreOffice） |
 | **LibreOffice 路径** | `soffice` | LibreOffice 可执行文件路径（不在 PATH 时填绝对路径） |
 
 ---
 
 ## 📊 传感器
+
+### 连接状态（sensor，默认启用）
+
+| 实体键 | 状态 | 说明 |
+|-----------|------|------|
+| `connection_status` | `在线` / `离线` | 上次轮询是否连上打印机。离线时其它实体仍显示最后一次的数值 |
+
+属性（离线排查用）：
+
+| 属性 | 含义 |
+|---|---|
+| `last_success` | 最后一次**成功读到数据**的时间 |
+| `last_online` | 最后一次**转入在线**（上线）的时间 |
+| `last_offline` | 最后一次**转入离线**的时间 —— 离线期间一直保留，重启 HA 也不会被覆盖 |
 
 ### 墨水传感器（4，默认启用）
 
@@ -165,7 +199,8 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 | `paper_source_size` | 当前纸张尺寸 |
 | `paper_source_type` | 当前纸张类型 |
 
-> ⚠️ 并非所有打印机都返回全部 IPP 属性。缺失属性显示为 `unavailable`，属正常现象。
+> ⚠️ 并非所有打印机都返回全部 IPP 属性。缺失属性显示为 `unknown`，属正常现象。
+> 打印机离线时 IPP 实时类实体（状态、队列、开机时长等）不显示过期数值，仅 `ipp_state` 显示 `offline`。
 
 ---
 
@@ -195,14 +230,14 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 
 ```yaml
 # 打印文本
-service: epson_printer.print
+action: epson_printer.print
 data:
   content: "Hello from Home Assistant!"
 ```
 
 ```yaml
 # 打印 PDF 文件
-service: epson_printer.print
+action: epson_printer.print
 data:
   content: "/config/www/report.pdf"
   content_type: "file"
@@ -211,14 +246,14 @@ data:
 
 ```yaml
 # 打印 Excel（需先在"配置"中开启"转换 Office 文档"并安装 LibreOffice）
-service: epson_printer.print
+action: epson_printer.print
 data:
   content: "/config/www/budget.xlsx"
 ```
 
 ```yaml
 # 多台打印机时指定其中一台（按 IP）
-service: epson_printer.print
+action: epson_printer.print
 data:
   content: "打印测试"
   host: "192.168.3.200"
@@ -249,7 +284,7 @@ data:
 | 产品状态页 | HTTP/HTTPS（aiohttp） | 墨水量、状态、固件、序列号 |
 | IPP 打印机属性 | IPP over TCP（executor） | 状态、运行时间、任务数、速度 |
 
-轮询间隔可在**选项**中配置（默认 5 分钟，最小 30 秒）。
+轮询间隔可在**选项 → 轮询间隔**中配置（分钟，默认 5，可设 1–60）。离线时自动按该值的 **2 倍**只探测状态页，避免对关机的打印机反复发请求。
 首次抓取会自动将打印机界面语言设为英文以保证解析稳定。
 
 ---
@@ -264,7 +299,8 @@ data:
 
 **实体显示 `unavailable`**
 
-- **IPP 实体**：打印机可能不支持全部 IPP 属性，属正常 —— 仅 `ipp_state` 和 `ipp_accepting_jobs` 有保障。
+- **打印机离线**：不会发生 —— 离线时实体保持可用并显示最后一次的数值，只有「连接状态」实体变为 `离线`。若确实看到 `unavailable`，说明集成未加载（查看日志）。
+- **IPP 实体**：打印机可能不支持全部 IPP 属性，属正常（显示 `unknown`）—— 仅 `ipp_state` 和 `ipp_accepting_jobs` 有保障。
 - **`first_print_date`**：部分打印机不上报，多数机型默认禁用。
 
 **墨水量不更新**
@@ -284,6 +320,14 @@ data:
 ---
 
 ## 📜 更新日志
+
+### v0.4.0（2026-12-11）
+- **离线不再变成「不可用」**：轮询失败不再抛出 `UpdateFailed`，实体保持可用并显示最后一次成功读取的数值（墨量、页数、序列号等），日志不再刷错误
+- 新增 **`connection_status` 连接状态实体**（`在线`/`离线`，属性 `last_success` 记录最后成功读取时间）
+- 新增 **`.storage` 最后值缓存**：HA 重启时打印机正好离线，也能恢复上次的墨量等数值
+- 新增 **首次上线自动补齐实体**：启动时打印机离线导致机型相关实体未能创建，恢复在线后自动重载一次
+- `ipp_state` 离线时显示 `offline`；IPP 实时类数值（队列、开机时长等）离线时不显示过期值
+- 缺失数值由 `unavailable` 改为 `unknown`，避免实体从仪表盘/自动化中消失
 
 ### v0.3.1（2026-07-11）
 - 补全 **中文文档（README）** 与 **HA 界面中文翻译**（配置流程、传感器名称、服务名均中文化）
@@ -333,13 +377,24 @@ MIT
 - **📅 First print date** — (if supported by printer; unavailable otherwise)
 - **🔌 IPP monitoring** — Real-time printer state, uptime, queued jobs, accepting jobs, pages per minute (if supported by printer)
 - **🛠️ Printer control** — Unified `print` service (smart routing) + maintenance services (text/file print, Office→PDF, clean printhead, nozzle check)
-- **⏱️ Configurable polling interval** — Default 5 min, min 30 s
+- **⏱️ Adaptive polling** — online: the configured interval (default 5 min, min 30 s) with a **full** poll; offline: automatically slowed to **10 min** and only the status page is probed (no maintenance page, no IPP) — the interval switches back the moment the printer answers
+- **📴 Offline friendly** — When the printer is off / asleep / off the network, nothing turns `unavailable` and no errors are logged: every entity keeps the last values it read (ink, counters, ...) and a single connection-status entity switches from Online to Offline
 - **🔍 Auto discovery** — mDNS / zeroconf LAN discovery, or manual IP entry
 - **🎨 Official brand icons** — Epson official `brand/icon.png` and `brand/logo.png`
 
 ## ✅ Supported Printers
 
-Any Epson printer with a **built-in web server** (most EcoTank, WorkForce, Expression models). Consumer printers may not expose every IPP attribute; missing ones fall back to `unavailable` gracefully.
+Any Epson printer with a **built-in web server** (most EcoTank, WorkForce, Expression models). Consumer printers may not expose every IPP attribute; missing ones fall back to `unknown` gracefully.
+
+## 📴 Offline behaviour
+
+The printer is not an always-on device, so "offline" is treated as a normal state:
+
+- All entities stay **available** and keep showing the **last successfully read values** (ink levels, page counters, serial, ...).
+- `sensor.<printer>_connection_status` switches from `Online` to `Offline`; its `last_success` attribute tells you when the values were read.
+- `ipp_state` reports `offline` (never a stale `idle`).
+- Logging: one `info` line on the transition to offline, then silence — no `error` / `UpdateFailed` spam.
+- A last-known-value cache in `.storage` restores ink levels when Home Assistant restarts while the printer is off, and the entry reloads once when the printer first answers so model-specific entities get created.
 
 ## ⚙️ Installation
 
@@ -355,6 +410,7 @@ Add **Epson Printer** from **Settings → Devices & Services**. mDNS auto-discov
 
 ## 📊 Sensors
 
+- **Connection status (sensor, enabled)**: `connection_status` — `Online` / `Offline` (all other entities keep their last values while offline); `last_success` attribute holds the timestamp
 - **Ink (4, enabled)**: `ink_k`, `ink_c`, `ink_m`, `ink_y`
 - **Page counters (5)**: `pages_total` (enabled), `pages_bw` / `pages_color` / `pages_duplex` / `pages_simplex` (disabled)
 - **Page breakdown (15+, disabled)**: by function (10: `function_*`), by size (`pages_size_*`), by language (`pages_language_*`)
@@ -377,7 +433,7 @@ One service for all printing with smart routing. No target device/entity selecti
 **Fields**: `content` (text or file path, required), `content_type` (`auto` default / `text` / `file`), `job_name` (optional), `entry_id` / `host` (target a specific printer; omit if single).
 
 ```yaml
-service: epson_printer.print
+action: epson_printer.print
 data:
   content: "Hello from Home Assistant!"
 ```
@@ -388,7 +444,7 @@ data:
 ## 🔍 Troubleshooting
 
 - **"Cannot connect"**: verify IP reachability, web UI access, try `https` for self-signed certs.
-- **Entities `unavailable`**: IPP attributes may be unsupported (normal); `first_print_date` often disabled.
+- **Entities `unavailable`**: should no longer happen while the printer is merely offline — entities keep their last values and `connection_status` goes `Offline`. If you still see `unavailable`, the integration itself is not loaded (check the log). Unsupported IPP attributes now show `unknown`.
 - **Ink not updating**: some printers refresh only after a print job.
 - **RAW unresponsive**: enable port 9100 and check firewall.
 - **Office print fails**: enable "Convert Office documents" and ensure LibreOffice is installed.

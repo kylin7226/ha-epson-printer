@@ -6,7 +6,6 @@ Unified: Advanced UI (fieldset), Basic UI (li.tank), IPP monitoring, RAW 9100.
 from __future__ import annotations
 
 import ssl
-
 from datetime import timedelta
 from typing import Final
 
@@ -20,18 +19,26 @@ CONF_HOST: Final = "host"
 CONF_NAME: Final = "name"
 CONF_SCHEME: Final = "scheme"
 CONF_PORT: Final = "port"
-CONF_SCAN_INTERVAL: Final = "scan_interval"
 CONF_IPP_PORT: Final = "ipp_port"
 CONF_RAW_PORT: Final = "raw_port"
 CONF_IPP_UUID: Final = "ipp_uuid"
 CONF_CONVERT_OFFICE: Final = "convert_office"
 CONF_SOFFICE_PATH: Final = "soffice_path"
+CONF_SCAN_INTERVAL: Final = "scan_interval"
 DEFAULT_SOFFICE_PATH: Final = "soffice"
 
 DEFAULT_SCHEME: Final = "http"
 DEFAULT_PORT: Final = 80
+# Polling interval for a full poll (status page + maintenance page + IPP), in
+# minutes. Configurable in the options flow; 5 minutes is a sane default for a
+# device whose counters change slowly.
 DEFAULT_SCAN_INTERVAL: Final = timedelta(minutes=5)
-MIN_SCAN_INTERVAL_SECONDS: Final = 30
+MIN_SCAN_INTERVAL_MINUTES: Final = 1
+MAX_SCAN_INTERVAL_MINUTES: Final = 60
+# While the printer is offline only its status page is probed (maintenance
+# counters / IPP are skipped, cached values are kept) and at a slower pace:
+# the online interval multiplied by this factor (5 min → 10 min by default).
+OFFLINE_SCAN_MULTIPLIER: Final = 2
 HTTP_TIMEOUT_SECONDS: Final = 15
 
 # ---------------------------------------------------------------------------
@@ -57,6 +64,28 @@ DATA_MAINTENANCE: Final = "maintenance"
 DATA_PRODUCT: Final = "product"
 DATA_IPP: Final = "ipp"
 
+# Availability flags carried inside the coordinator payload. The printer is a
+# device that can be switched off at any time, so "offline" is a normal state,
+# not an error: entities keep the last known values and report it here.
+DATA_ONLINE: Final = "online"
+DATA_LAST_SUCCESS: Final = "last_success"
+# Transition timestamps, so it is possible to answer "when did it go offline?"
+# and "when did it come back?" even after a Home Assistant restart.
+DATA_LAST_ONLINE: Final = "last_online"
+DATA_LAST_OFFLINE: Final = "last_offline"
+
+# Connection state. "offline" is a normal state (the printer is simply switched
+# off / asleep), not an error — nothing becomes ``unavailable``.
+STATE_ONLINE: Final = "online"
+STATE_OFFLINE: Final = "offline"
+CONNECTION_STATES: Final = (STATE_ONLINE, STATE_OFFLINE)
+KEY_CONNECTION_STATUS: Final = "connection_status"
+
+# Last-known-good cache persisted to .storage so a restart while the printer is
+# powered off still restores ink levels / page counters instead of going blank.
+CACHE_STORAGE_VERSION: Final = 1
+CACHE_SAVE_DELAY_SECONDS: Final = 30
+
 # ---------------------------------------------------------------------------
 # Page format detection
 # ---------------------------------------------------------------------------
@@ -77,15 +106,24 @@ KEY_PAGES_BY_FUNCTION: Final = "pages_by_function"
 KEY_PAGES_BY_LANGUAGE: Final = "pages_by_language"
 
 FUNCTION_KEYS: Final = (
-    "bw_copy", "color_copy",
-    "bw_fax", "color_fax",
-    "bw_scan", "color_scan",
-    "bw_print", "color_print",
-    "bw_other", "color_other",
+    "bw_copy",
+    "color_copy",
+    "bw_fax",
+    "color_fax",
+    "bw_scan",
+    "color_scan",
+    "bw_print",
+    "color_print",
+    "bw_other",
+    "color_other",
 )
 
 LANGUAGE_KEYS: Final = (
-    "escpr", "pcl", "postscript_pdf", "escpage", "other",
+    "escpr",
+    "pcl",
+    "postscript_pdf",
+    "escpage",
+    "other",
 )
 
 # ---------------------------------------------------------------------------

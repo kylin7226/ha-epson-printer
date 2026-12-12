@@ -1,4 +1,14 @@
-"""Config flow for Epson Printer 鈥?discovery-first, manual IP fallback."""
+"""Config flow for Epson Printer — active mDNS scan, manual IP fallback.
+
+Unique ID policy
+----------------
+An entry is only created when a **stable** identifier is known: the printer's
+IPP UUID (from mDNS TXT records / the IPP device registry) or its serial
+number (scraped from the status page). The IP address is never used as a
+unique ID — a DHCP lease change would otherwise create duplicate devices and
+orphan every entity attached to the old one. When neither identifier can be
+read, the flow refuses to create the entry and shows ``no_unique_id``.
+"""
 
 from __future__ import annotations
 
@@ -31,7 +41,10 @@ from .const import (
     DOMAIN,
     HTTP_TIMEOUT_SECONDS,
     IPP_DOMAIN,
-    MIN_SCAN_INTERVAL_SECONDS,
+    KEY_MODEL,
+    KEY_SERIAL,
+    MAX_SCAN_INTERVAL_MINUTES,
+    MIN_SCAN_INTERVAL_MINUTES,
     PRODUCT_STATUS_PATHS,
     get_insecure_ssl_ctx,
 )
@@ -43,6 +56,9 @@ _MDNS_SCAN_TIMEOUT = 3.0
 _MDNS_SERVICE_TYPES = ("_ipps._tcp.local.", "_ipp._tcp.local.", "_printer._tcp.local.")
 
 STEP_MANUAL_IP_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
+
+# Errors that simply mean "the printer did not answer".
+_CONNECT_ERRORS = (aiohttp.ClientError, TimeoutError, OSError)
 
 
 async def _try_fetch_status(
@@ -73,15 +89,11 @@ async def _try_fetch_status(
                 resp.raise_for_status()
                 text = await resp.text(encoding="utf-8", errors="replace")
             return parse_product_status(text)
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+        except (*_CONNECT_ERRORS, aiohttp.ClientResponseError) as exc:
             last_error = exc
             _LOGGER.debug("%s failed: %s", url, exc)
             continue
 
-    if isinstance(last_error, aiohttp.ClientResponseError):
-        raise last_error  # noqa: TRY201
-    if isinstance(last_error, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
-        raise last_error  # noqa: TRY201
     raise OSError(f"Cannot connect to printer at {host}") from last_error
 
 
@@ -103,15 +115,15 @@ def _lookup_ipp_identifier_by_host(hass: HomeAssistant, host: str) -> str | None
         if needle and needle in config_url:
             _LOGGER.debug(
                 "Matched IPP device %s for host %s, identifier=%r",
-                device.id, host, ipp_id,
+                device.id,
+                host,
+                ipp_id,
             )
             return ipp_id
     return None
 
 
-async def _validate_host(
-    hass: HomeAssistant, host: str, scheme: str, port: int
-) -> dict[str, Any]:
+async def _validate_host(hass: HomeAssistant, host: str, scheme: str, port: int) -> dict[str, Any]:
     """Validate host by trying requested scheme, then fallback scheme."""
     first_scheme = scheme
     fallback_scheme = "http" if scheme == "https" else "https"
@@ -120,15 +132,11 @@ async def _validate_host(
     for try_scheme in (first_scheme, fallback_scheme):
         try:
             return await _try_fetch_status(hass, host, try_scheme, port)
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+        except (*_CONNECT_ERRORS, aiohttp.ClientResponseError) as exc:
             last_exception = exc
             _LOGGER.debug("%s://%s ... failed: %s", try_scheme, host, exc)
             continue
 
-    if isinstance(last_exception, aiohttp.ClientResponseError):
-        raise last_exception  # noqa: TRY201
-    if isinstance(last_exception, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
-        raise last_exception  # noqa: TRY201
     raise OSError(f"Cannot connect to printer at {host}") from last_exception
 
 
@@ -139,14 +147,12 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Initialize config flow."""
         self._discovered: list[dict[str, Any]] = []
 
-    # 鈹€鈹€ Steps 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+    # ── Steps ──────────────────────────────────────────────────────────────
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: active mDNS scan, then selection or manual IP."""
         if user_input is not None:
-            # Should not happen 鈥?this step has no schema of its own
+            # This step has no form of its own.
             return await self.async_step_manual_ip()
 
         discovered = await self._scan_lan()
@@ -167,21 +173,28 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_manual_ip()
 
             try:
-                idx = int(selection)
-                printer = self._discovered[idx]
+                printer = self._discovered[int(selection)]
             except (ValueError, IndexError):
                 errors["base"] = "unknown"
             else:
-                return await self._finalize_entry(
-                    host=printer["host"],
-                    title=printer["title"],
-                    ipp_uuid=printer.get("uuid"),
-                )
+                try:
+                    identity = await _validate_host(self.hass, printer["host"], "http", 80)
+                except _CONNECT_ERRORS:
+                    errors["base"] = "cannot_connect"
+                else:
+                    result = await self._finalize_entry(
+                        host=printer["host"],
+                        title=identity.get(KEY_MODEL) or printer["title"],
+                        ipp_uuid=printer.get("uuid"),
+                        serial=identity.get(KEY_SERIAL),
+                    )
+                    if result is not None:
+                        return result
+                    errors["base"] = "no_unique_id"
 
         options: dict[str, str] = {}
         for i, p in enumerate(self._discovered):
-            label = f"{p['model']} ({p['host']})"
-            options[str(i)] = label
+            options[str(i)] = f"{p['model']} ({p['host']})"
         options["__manual__"] = "Enter IP address manually"
 
         schema = vol.Schema({vol.Required("printer"): vol.In(options)})
@@ -194,9 +207,7 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    async def async_step_manual_ip(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    async def async_step_manual_ip(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Fallback step: manual IP address entry."""
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -206,7 +217,7 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except aiohttp.ClientResponseError as err:
                 _LOGGER.debug("HTTP error from printer: %s", err)
                 errors["base"] = "cannot_connect"
-            except (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError, OSError) as err:
+            except _CONNECT_ERRORS as err:
                 _LOGGER.debug("Connection error: %s", err)
                 errors["base"] = "cannot_connect"
             except Exception:
@@ -218,11 +229,16 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 except Exception:
                     _LOGGER.exception("Failed to lookup IPP identifier for %s", host)
                     ipp_uuid = None
-                return await self._finalize_entry(
+
+                result = await self._finalize_entry(
                     host=host,
-                    title=identity.get("model") or f"Epson Printer ({host})",
+                    title=identity.get(KEY_MODEL) or f"Epson Printer ({host})",
                     ipp_uuid=ipp_uuid,
+                    serial=identity.get(KEY_SERIAL),
                 )
+                if result is not None:
+                    return result
+                errors["base"] = "no_unique_id"
 
         return self.async_show_form(
             step_id="manual_ip",
@@ -230,24 +246,32 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_zeroconf(
-        self, discovery_info: dict[str, Any]
-    ) -> FlowResult:
-        """Handle zeroconf/mDNS passive discovery of Epson printers."""
-        properties = discovery_info.get("properties", {})
-        host = discovery_info.get("host", "").lower()
+    # ── Internal helpers ───────────────────────────────────────────────────
 
-        mfg = (properties.get("usb_MFG") or "").upper()
-        if "EPSON" not in mfg:
-            return self.async_abort(reason="not_epson_printer")
+    async def _finalize_entry(
+        self,
+        host: str,
+        title: str,
+        ipp_uuid: str | None,
+        serial: str | None,
+    ) -> FlowResult | None:
+        """Create the entry, or ``None`` when no stable identifier exists.
 
-        uuid_hex = (properties.get("UUID") or "").replace("-", "").lower()
-        unique_id = uuid_hex or host
+        The IP address is deliberately NOT used as a fallback unique ID: a new
+        DHCP lease would otherwise produce a duplicate device and orphan every
+        entity and automation attached to the old one.
+        """
+        unique_id = ipp_uuid or serial
+        if not unique_id:
+            _LOGGER.warning(
+                "Refusing to set up the printer at %s: neither an IPP UUID nor a "
+                "serial number could be read, so no stable unique id is available",
+                host,
+            )
+            return None
+
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-
-        model_name = properties.get("ty") or ""
-        title = model_name or f"Epson Printer ({host})"
 
         return self.async_create_entry(
             title=title,
@@ -256,11 +280,9 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_NAME: title,
                 CONF_SCHEME: "http",
                 CONF_PORT: 80,
-                CONF_IPP_UUID: uuid_hex or None,
+                CONF_IPP_UUID: ipp_uuid,
             },
         )
-
-    # 鈹€鈹€ Internal helpers 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
     async def _scan_lan(self) -> list[dict[str, Any]]:
         """Active mDNS scan for Epson printers (~3 s timeout)."""
@@ -268,8 +290,9 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         try:
             zc_instance = await async_get_async_instance(self.hass)
             _LOGGER.debug("_scan_lan: got zeroconf instance OK")
-        except Exception as exc:
-            _LOGGER.exception("_scan_lan: Failed to get zeroconf instance: %s", exc)
+        except Exception:
+            # Scanning is best effort - never fail the flow because of it.
+            _LOGGER.exception("_scan_lan: failed to get zeroconf instance")
             return []
 
         zc = zc_instance.zeroconf
@@ -288,13 +311,15 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if info is None:
                 return
             props = {
-                k.decode("utf-8", "replace"):
-                    v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)
+                k.decode("utf-8", "replace"): v.decode("utf-8", "replace")
+                if isinstance(v, bytes)
+                else str(v)
                 for k, v in info.properties.items()
             }
             mfg = (props.get("usb_MFG") or "").upper()
-            _LOGGER.debug("_scan_lan handler: type=%s name=%s mfg=%s props=%s",
-                          service_type, name, mfg, props)
+            _LOGGER.debug(
+                "_scan_lan handler: type=%s name=%s mfg=%s props=%s", service_type, name, mfg, props
+            )
             if "EPSON" not in mfg:
                 _LOGGER.debug("_scan_lan handler: NOT EPSON, skipping")
                 return
@@ -310,31 +335,35 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return
                 mdl = props.get("usb_MDL", "").replace("_", " ")
                 uuid_raw = props.get("UUID", "")
-                found.append({
-                    "host": addr,
-                    "model": mdl or props.get("ty", f"Epson ({addr})"),
-                    "title": mdl or f"Epson Printer ({addr})",
-                    "uuid": uuid_raw.replace("-", "").lower() if uuid_raw else None,
-                })
+                found.append(
+                    {
+                        "host": addr,
+                        "model": mdl or props.get("ty", f"Epson ({addr})"),
+                        "title": mdl or f"Epson Printer ({addr})",
+                        "uuid": uuid_raw.replace("-", "").lower() if uuid_raw else None,
+                    }
+                )
                 _LOGGER.debug("_scan_lan handler: ADDED %s (%s)", addr, mdl)
 
         _LOGGER.debug("_scan_lan: starting 3 ServiceBrowsers")
-        browsers = [
-            ServiceBrowser(zc, stype, handlers=[_handler])
-            for stype in _MDNS_SERVICE_TYPES
-        ]
+        browsers = [ServiceBrowser(zc, stype, handlers=[_handler]) for stype in _MDNS_SERVICE_TYPES]
 
         try:
             deadline = time.monotonic() + _MDNS_SCAN_TIMEOUT
             while time.monotonic() < deadline:
                 with lock:
                     if found:
-                        _LOGGER.debug("_scan_lan: found %d printer(s) early, extra wait", len(found))
+                        _LOGGER.debug(
+                            "_scan_lan: found %d printer(s) early, extra wait", len(found)
+                        )
                         break
                 await asyncio.sleep(0.3)
             remaining = deadline - time.monotonic()
-            _LOGGER.debug("_scan_lan: poll loop done, %s remaining, found=%d",
-                          f"{remaining:.1f}s" if remaining > 0 else "timeout", len(found))
+            _LOGGER.debug(
+                "_scan_lan: poll loop done, %s remaining, found=%d",
+                f"{remaining:.1f}s" if remaining > 0 else "timeout",
+                len(found),
+            )
             # Brief extra wait for more printers in the same batch
             await asyncio.sleep(0.5)
             _LOGGER.debug("_scan_lan: final count=%d", len(found))
@@ -345,49 +374,43 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return found
 
-    async def _finalize_entry(
-        self, host: str, title: str, ipp_uuid: str | None
-    ) -> FlowResult:
-        """Create the config entry with derived unique ID and data."""
-        unique_id = ipp_uuid or host.lower()
-        await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-
-        return self.async_create_entry(
-            title=title,
-            data={
-                CONF_HOST: host,
-                CONF_NAME: title,
-                CONF_SCHEME: "http",
-                CONF_PORT: 80,
-                CONF_IPP_UUID: ipp_uuid,
-            },
-        )
-
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
+        config_entry: config_entries.ConfigEntry,  # noqa: ARG004 - HA signature
     ) -> config_entries.OptionsFlow:
         return EpsonPrinterOptionsFlow()
 
 
 class EpsonPrinterOptionsFlow(config_entries.OptionsFlow):
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    """Polling interval + print-routing options.
+
+    ``scan_interval`` is the full-poll interval in minutes. While the printer
+    is offline the integration probes the status page only, at twice that
+    interval, so the printer is not hammered while switched off.
+    """
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        current = self.config_entry.options.get(
-            CONF_SCAN_INTERVAL, int(DEFAULT_SCAN_INTERVAL.total_seconds())
-        )
-        convert = self.config_entry.options.get(CONF_CONVERT_OFFICE, False)
-        soffice = self.config_entry.options.get(CONF_SOFFICE_PATH, DEFAULT_SOFFICE_PATH)
+        options = self.config_entry.options
+        convert = options.get(CONF_CONVERT_OFFICE, False)
+        soffice = options.get(CONF_SOFFICE_PATH, DEFAULT_SOFFICE_PATH)
+        minutes = options.get(CONF_SCAN_INTERVAL, int(DEFAULT_SCAN_INTERVAL.total_seconds() // 60))
+        try:
+            minutes = int(minutes)
+        except (TypeError, ValueError):
+            minutes = int(DEFAULT_SCAN_INTERVAL.total_seconds() // 60)
+
         schema = vol.Schema(
             {
-                vol.Optional(CONF_SCAN_INTERVAL, default=current): vol.All(
-                    vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL_SECONDS)
+                vol.Optional(CONF_SCAN_INTERVAL, default=minutes): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MIN_SCAN_INTERVAL_MINUTES,
+                        max=MAX_SCAN_INTERVAL_MINUTES,
+                    ),
                 ),
                 vol.Optional(CONF_CONVERT_OFFICE, default=convert): bool,
                 vol.Optional(CONF_SOFFICE_PATH, default=soffice): str,

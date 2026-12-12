@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -16,34 +15,28 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_NAME,
-    PERCENTAGE,
-    EntityCategory,
-)
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    CONF_IPP_UUID,
+    CONNECTION_STATES,
     DATA_IPP,
+    DATA_LAST_OFFLINE,
+    DATA_LAST_ONLINE,
+    DATA_LAST_SUCCESS,
     DATA_MAINTENANCE,
+    DATA_ONLINE,
     DATA_PRODUCT,
-    DOMAIN,
     FUNCTION_KEYS,
     INK_COLORS,
-    IPP_DOMAIN,
+    KEY_CONNECTION_STATUS,
     KEY_EPSON_CONNECT_STATUS,
     KEY_FIRMWARE,
     KEY_FIRST_PRINT_DATE,
     KEY_INK_LEVELS,
     KEY_MAC_ADDRESS,
     KEY_MAINTENANCE_BOX,
-    KEY_MODEL,
-    KEY_PAPER_SOURCE,
     KEY_PAGES_BW,
     KEY_PAGES_BY_FUNCTION,
     KEY_PAGES_BY_LANGUAGE,
@@ -52,16 +45,23 @@ from .const import (
     KEY_PAGES_DUPLEX,
     KEY_PAGES_SIMPLEX,
     KEY_PAGES_TOTAL,
+    KEY_PAPER_SOURCE,
     KEY_PRINTER_STATUS,
     KEY_SCANNER_STATUS,
     KEY_SERIAL,
-    MANUFACTURER,
+    STATE_OFFLINE,
+    STATE_ONLINE,
 )
 from .coordinator import EpsonPrinterCoordinator
+from .entity import EpsonPrinterEntity
 
 _LOGGER = logging.getLogger(__name__)
 
 UNIT_PAGES = "pages"
+
+# Every entity reads from the shared coordinator, so there is nothing to
+# throttle per entity (HA requires the constant to be defined per platform).
+PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,6 +72,7 @@ class EpsonSensorDescription(SensorEntityDescription):
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
+
 
 def _maintenance(data: Mapping[str, Any], key: str) -> Any:
     return data.get(DATA_MAINTENANCE, {}).get(key)
@@ -91,9 +92,7 @@ def _size_total(size_vals: Mapping[str, Any]) -> int:
 
 
 def _size_count(data: Mapping[str, Any], size_key: str) -> int:
-    return _size_total(
-        data.get(DATA_MAINTENANCE, {}).get(KEY_PAGES_BY_SIZE, {}).get(size_key, {})
-    )
+    return _size_total(data.get(DATA_MAINTENANCE, {}).get(KEY_PAGES_BY_SIZE, {}).get(size_key, {}))
 
 
 def _language_count(data: Mapping[str, Any], lang_key: str) -> Any:
@@ -106,6 +105,35 @@ def _ink_level(data: Mapping[str, Any], colour: str) -> Any:
 
 def _ipp_attr(data: Mapping[str, Any], attr: str) -> Any:
     return data.get(DATA_IPP, {}).get(attr)
+
+
+def _is_online(data: Mapping[str, Any]) -> bool:
+    """True when the last poll reached the printer (missing flag = online)."""
+    return bool(data.get(DATA_ONLINE, True))
+
+
+def _ipp_state(data: Mapping[str, Any]) -> str | None:
+    """Live IPP state, or ``offline`` while the printer cannot be reached.
+
+    A stale "idle" would be misleading, so an unreachable printer reports
+    ``offline`` instead of the last known state.
+    """
+    if not _is_online(data):
+        return STATE_OFFLINE
+    return _format_printer_state(_ipp_attr(data, "printer-state"))
+
+
+def _ipp_live_attr(data: Mapping[str, Any], attr: str) -> Any:
+    """IPP attribute that is only meaningful while the printer answers."""
+    if not _is_online(data):
+        return None
+    return _ipp_attr(data, attr)
+
+
+def _yes_no(value: Any) -> str | None:
+    if value is None:
+        return None
+    return "Yes" if value else "No"
 
 
 def _parse_date(val: Any) -> date | None:
@@ -131,6 +159,18 @@ def _icon_for_function(name: str) -> str:
 
 
 # ── Sensor descriptions ────────────────────────────────────────────────────
+
+# The printer is not always on, so its reachability is reported as an explicit
+# state — 在线 / 离线 — instead of Home Assistant's "unavailable". This is the
+# only entity that changes when the printer disappears; everything else keeps
+# the last value it read.
+CONNECTION_DESCRIPTION = EpsonSensorDescription(
+    key=KEY_CONNECTION_STATUS,
+    translation_key="connection_status",
+    device_class=SensorDeviceClass.ENUM,
+    options=list(CONNECTION_STATES),
+    value_fn=lambda d: STATE_ONLINE if _is_online(d) else STATE_OFFLINE,
+)
 
 PAGE_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
     EpsonSensorDescription(
@@ -255,20 +295,21 @@ DIAGNOSTIC_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
     ),
 )
 
-# IPP-based sensors (real-time printer state)
+# IPP-based sensors (real-time printer state). Values are only reported while
+# the printer answers; a stale queue counter or uptime would be misleading.
 IPP_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
     EpsonSensorDescription(
         key="ipp_state",
         translation_key="ipp_state",
         icon="mdi:printer-eye",
-        value_fn=lambda d: _format_printer_state(_ipp_attr(d, "printer-state")),
+        value_fn=_ipp_state,
     ),
     EpsonSensorDescription(
         key="ipp_state_reason",
         translation_key="ipp_state_reason",
         icon="mdi:information-outline",
         entity_registry_enabled_default=False,
-        value_fn=lambda d: _ipp_attr(d, "printer-state-reasons"),
+        value_fn=lambda d: _ipp_live_attr(d, "printer-state-reasons"),
     ),
     EpsonSensorDescription(
         key="ipp_uptime",
@@ -276,7 +317,7 @@ IPP_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
         icon="mdi:clock-outline",
         native_unit_of_measurement="s",
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: _ipp_attr(d, "printer-up-time"),
+        value_fn=lambda d: _ipp_live_attr(d, "printer-up-time"),
     ),
     EpsonSensorDescription(
         key="ipp_model",
@@ -292,20 +333,20 @@ IPP_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
         icon="mdi:format-list-numbered",
         native_unit_of_measurement="jobs",
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: _ipp_attr(d, "queued-job-count"),
+        value_fn=lambda d: _ipp_live_attr(d, "queued-job-count"),
     ),
     EpsonSensorDescription(
         key="ipp_accepting_jobs",
         translation_key="ipp_accepting_jobs",
         icon="mdi:check-circle-outline",
-        value_fn=lambda d: "Yes" if _ipp_attr(d, "printer-is-accepting-jobs") else "No",
+        value_fn=lambda d: _yes_no(_ipp_live_attr(d, "printer-is-accepting-jobs")),
     ),
     EpsonSensorDescription(
         key="ipp_pages_per_minute",
         translation_key="ipp_pages_per_minute",
         icon="mdi:speedometer",
         entity_registry_enabled_default=False,
-        value_fn=lambda d: _ipp_attr(d, "pages-per-minute"),
+        value_fn=lambda d: _ipp_live_attr(d, "pages-per-minute"),
     ),
 )
 
@@ -319,23 +360,39 @@ def _format_printer_state(val: Any) -> str | None:
 
 # ── Platform setup ─────────────────────────────────────────────────────────
 
+
 async def async_setup_entry(
-    hass: HomeAssistant,
+    hass: HomeAssistant,  # noqa: ARG001 - HA signature
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Epson Printer sensors from a config entry."""
     _LOGGER.debug("sensor.async_setup_entry called for %s", entry.entry_id)
-    coordinator: EpsonPrinterCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: EpsonPrinterCoordinator = entry.runtime_data
 
-    # Detect which ink colours are actually available on this printer
+    # Detect which ink colours are actually available on this printer.
+    # When the printer happens to be offline at startup (and no cached values
+    # exist yet) nothing is known: fall back to the full colour list, but keep
+    # those entities disabled by default so no dead sensors show up. Existing
+    # registry entries keep whatever the user already enabled.
     available_inks: set[str] = set()
     if coordinator.data and DATA_PRODUCT in coordinator.data:
-        inks = coordinator.data[DATA_PRODUCT].get(KEY_INK_LEVELS, {})
-        available_inks = set(inks.keys())
-        _LOGGER.debug("Available inks: %s, coordinator.data has keys: %s", available_inks, list(coordinator.data.keys()))
+        inks = coordinator.data[DATA_PRODUCT].get(KEY_INK_LEVELS, {}) or {}
+        available_inks = set(inks)
+        _LOGGER.debug(
+            "Available inks: %s, coordinator.data has keys: %s",
+            available_inks,
+            list(coordinator.data.keys()),
+        )
     else:
-        _LOGGER.debug("coordinator.data is %s, DATA_PRODUCT in data: %s", coordinator.data is None, DATA_PRODUCT in (coordinator.data or {}))
+        _LOGGER.debug(
+            "coordinator.data is %s, DATA_PRODUCT in data: %s",
+            coordinator.data is None,
+            DATA_PRODUCT in (coordinator.data or {}),
+        )
+
+    inks_known = bool(available_inks)
+    ink_colours = tuple(c for c in INK_COLORS if c in available_inks) if inks_known else INK_COLORS
 
     ink_descriptions = tuple(
         EpsonSensorDescription(
@@ -344,11 +401,10 @@ async def async_setup_entry(
             icon="mdi:water",
             native_unit_of_measurement=PERCENTAGE,
             state_class=SensorStateClass.MEASUREMENT,
-            entity_registry_enabled_default=True,
+            entity_registry_enabled_default=inks_known,
             value_fn=lambda d, colour=colour: _ink_level(d, colour),
         )
-        for colour in INK_COLORS
-        if colour in available_inks
+        for colour in ink_colours
     )
 
     data = coordinator.data or {}
@@ -386,7 +442,8 @@ async def async_setup_entry(
         for lang_key in by_language
     )
 
-    descriptions: list[EpsonSensorDescription] = list(PAGE_DESCRIPTIONS)
+    descriptions: list[EpsonSensorDescription] = [CONNECTION_DESCRIPTION]
+    descriptions += list(PAGE_DESCRIPTIONS)
 
     # Only expose function counters the printer actually reports. Many
     # models publish only a subset (e.g. copy/scan/fax but no print counts),
@@ -409,37 +466,47 @@ async def async_setup_entry(
     # building the sensors unconditionally would yield dead entities.
     paper_source = data.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}
     if paper_source.get("size") or paper_source.get("type"):
-        descriptions.append(EpsonSensorDescription(
-            key="paper_source_size",
-            translation_key="paper_source_size",
-            icon="mdi:file-document",
-            entity_category=EntityCategory.DIAGNOSTIC,
-            value_fn=lambda d: (d.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}).get("size"),
-        ))
-        descriptions.append(EpsonSensorDescription(
-            key="paper_source_type",
-            translation_key="paper_source_type",
-            icon="mdi:file-document",
-            entity_category=EntityCategory.DIAGNOSTIC,
-            value_fn=lambda d: (d.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}).get("type"),
-        ))
+        descriptions.append(
+            EpsonSensorDescription(
+                key="paper_source_size",
+                translation_key="paper_source_size",
+                icon="mdi:file-document",
+                entity_category=EntityCategory.DIAGNOSTIC,
+                value_fn=lambda d: (d.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}).get(
+                    "size"
+                ),
+            )
+        )
+        descriptions.append(
+            EpsonSensorDescription(
+                key="paper_source_type",
+                translation_key="paper_source_type",
+                icon="mdi:file-document",
+                entity_category=EntityCategory.DIAGNOSTIC,
+                value_fn=lambda d: (d.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}).get(
+                    "type"
+                ),
+            )
+        )
 
     descriptions += list(IPP_DESCRIPTIONS)
     descriptions += list(size_descriptions)
     descriptions += list(language_descriptions)
 
-    async_add_entities(
-        EpsonPrinterSensor(coordinator, description) for description in descriptions
-    )
+    async_add_entities(EpsonPrinterSensor(coordinator, description) for description in descriptions)
 
 
 # ── Sensor entity ──────────────────────────────────────────────────────────
 
-class EpsonPrinterSensor(CoordinatorEntity[EpsonPrinterCoordinator], SensorEntity):
-    """Generic sensor backed by ``EpsonSensorDescription.value_fn``."""
+
+class EpsonPrinterSensor(EpsonPrinterEntity, SensorEntity):
+    """Generic sensor backed by ``EpsonSensorDescription.value_fn``.
+
+    Availability comes from ``EpsonPrinterEntity``: the sensor stays available
+    (and keeps reporting the last known value) while the printer is offline.
+    """
 
     entity_description: EpsonSensorDescription
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -448,56 +515,7 @@ class EpsonPrinterSensor(CoordinatorEntity[EpsonPrinterCoordinator], SensorEntit
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{self._device_unique_id}_{description.key}"
-
-    @property
-    def _device_unique_id(self) -> str:
-        product = (
-            self.coordinator.data.get(DATA_PRODUCT, {})
-            if self.coordinator.data
-            else {}
-        )
-        ipp_uuid = self.coordinator.entry.data.get(CONF_IPP_UUID)
-        if ipp_uuid:
-            return ipp_uuid
-        serial = product.get(KEY_SERIAL)
-        if serial:
-            return serial
-        return self.coordinator.entry.data[CONF_HOST].lower()
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        product = (
-            self.coordinator.data.get(DATA_PRODUCT, {})
-            if self.coordinator.data
-            else {}
-        )
-        serial = product.get(KEY_SERIAL)
-        ipp_uuid = self.coordinator.entry.data.get(CONF_IPP_UUID)
-        mac = product.get(KEY_MAC_ADDRESS)
-
-        identifiers: set[tuple[str, str]]
-        if ipp_uuid:
-            identifiers = {(IPP_DOMAIN, ipp_uuid)}
-        else:
-            identifiers = {(DOMAIN, self._device_unique_id)}
-
-        connections: set[tuple[str, str]] = set()
-        if mac:
-            connections.add(("mac", mac))
-
-        return DeviceInfo(
-            identifiers=identifiers,
-            manufacturer=MANUFACTURER,
-            model=product.get(KEY_MODEL),
-            name=self.coordinator.entry.data.get(CONF_NAME)
-            or product.get(KEY_MODEL)
-            or self.coordinator.entry.data[CONF_HOST],
-            sw_version=product.get(KEY_FIRMWARE),
-            serial_number=serial,
-            connections=connections,
-            configuration_url=f"{self.coordinator.base_url}/",
-        )
+        self._attr_unique_id = f"{self.device_unique_id}_{description.key}"
 
     @property
     def native_value(self) -> Any:
@@ -513,5 +531,14 @@ class EpsonPrinterSensor(CoordinatorEntity[EpsonPrinterCoordinator], SensorEntit
         return super().icon
 
     @property
-    def available(self) -> bool:
-        return super().available and self.native_value is not None
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose when the printer was last seen, and since when it is offline."""
+        if self.entity_description.key != KEY_CONNECTION_STATUS:
+            return None
+        data = self.coordinator.data or {}
+        attributes = {
+            "last_success": data.get(DATA_LAST_SUCCESS),
+            "last_online": data.get(DATA_LAST_ONLINE),
+            "last_offline": data.get(DATA_LAST_OFFLINE),
+        }
+        return {key: value for key, value in attributes.items() if value} or None

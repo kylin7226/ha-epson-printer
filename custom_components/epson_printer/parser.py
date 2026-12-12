@@ -51,8 +51,14 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SIZE_KEYS: tuple[str, ...] = (
-    "a3_ledger", "a4_letter", "a5", "a6",
-    "b4_legal", "b5", "envelope", "other",
+    "a3_ledger",
+    "a4_letter",
+    "a5",
+    "a6",
+    "b4_legal",
+    "b5",
+    "envelope",
+    "other",
 )
 
 _INT_RE = re.compile(r"-?\d+")
@@ -233,6 +239,7 @@ def _pick_mac(values: list[str]) -> str | None:
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?# ADVANCED UI PARSER (fieldset-based /ADVANCED/INFO_PRTINFO/TOP etc.)
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
+
 def _fieldsets_with_legend(soup: BeautifulSoup | Tag) -> list[Tag]:
     out: list[Tag] = []
     for fs in soup.find_all("fieldset"):
@@ -286,8 +293,7 @@ def _parse_size_table(fieldset: Tag) -> dict[str, dict[str, int | None]]:
             continue
         key = SIZE_KEYS[index] if index < len(SIZE_KEYS) else f"row_{index}"
         out[key] = {
-            col: _to_int(_value_text(cell))
-            for col, cell in zip(columns, cells[:4])
+            col: _to_int(_value_text(cell)) for col, cell in zip(columns, cells[:4], strict=True)
         }
     return out
 
@@ -297,10 +303,7 @@ def _parse_keyed_dl(fieldset: Tag, keys: tuple[str, ...]) -> dict[str, int | Non
     if dl is None:
         return {}
     values = [_to_int(v) for v in _dl_values(dl)]
-    return {
-        keys[i]: values[i] if i < len(values) else None
-        for i in range(len(keys))
-    }
+    return {keys[i]: values[i] if i < len(values) else None for i in range(len(keys))}
 
 
 def _parse_advanced_maintenance(html: str) -> dict[str, Any]:
@@ -361,11 +364,13 @@ def _parse_advanced_maintenance(html: str) -> dict[str, Any]:
     if totals_fs is not None:
         totals = [_to_int(t) for t in (_value_text(dd) for dd in totals_fs.find_all("dd"))]
         totals += [None] * (5 - len(totals))
-        (result[KEY_PAGES_TOTAL],
-         result[KEY_PAGES_BW],
-         result[KEY_PAGES_COLOR],
-         result[KEY_PAGES_DUPLEX],
-         result[KEY_PAGES_SIMPLEX]) = totals[:5]
+        (
+            result[KEY_PAGES_TOTAL],
+            result[KEY_PAGES_BW],
+            result[KEY_PAGES_COLOR],
+            result[KEY_PAGES_DUPLEX],
+            result[KEY_PAGES_SIMPLEX],
+        ) = totals[:5]
 
     if size_table_fs is not None:
         result[KEY_PAGES_BY_SIZE] = _parse_size_table(size_table_fs)
@@ -486,6 +491,7 @@ def _parse_advanced_paper_source(soup: BeautifulSoup) -> dict[str, str | None]:
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?# BASIC UI PARSER  (li.tank-based /HTML/TOP/PRTINFO.HTML)
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
+
 def _parse_basic_product_status(html: str) -> dict[str, Any]:
     """Parse the simpler PRTINFO.HTML page (used by epsonprinter / workforce).
 
@@ -522,7 +528,10 @@ def _parse_basic_product_status(html: str) -> dict[str, Any]:
     status_entries: list[str] = []
     for dd in soup.find_all("dd", class_="value"):
         text = _value_text(dd)
-        if text and any(kw in text.lower() for kw in ("ready", "idle", "busy", "error", "sleep", "offline", "print")):
+        if text and any(
+            kw in text.lower()
+            for kw in ("ready", "idle", "busy", "error", "sleep", "offline", "print")
+        ):
             status_entries.append(text)
     if status_entries:
         result[KEY_PRINTER_STATUS] = "; ".join(status_entries[:3])
@@ -574,6 +583,7 @@ def _parse_basic_maintenance(html: str) -> dict[str, Any]:
 
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?# PUBLIC API
 # 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
+
 
 def parse_product_status(html: str) -> dict[str, Any]:
     """Parse printer status. Auto-detects advanced vs basic UI."""

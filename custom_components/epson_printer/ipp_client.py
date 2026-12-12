@@ -1,6 +1,5 @@
 """IPP client for Epson printer monitoring."""
 
-import io
 import logging
 import socket
 import ssl
@@ -39,8 +38,9 @@ def _image_to_pwg_raster(
     used by AirPrint and most modern printers.
     """
     try:
-        from PIL import Image
         import io
+
+        from PIL import Image
 
         img = Image.open(io.BytesIO(image_bytes))
 
@@ -79,27 +79,27 @@ def _image_to_pwg_raster(
         header[0:8] = b"PwgRast"
 
         def _le32(offset: int, val: int):
-            header[offset:offset+4] = struct.pack("<I", val)
+            header[offset : offset + 4] = struct.pack("<I", val)
 
-        _le32(8, 512)           # hdrlen
+        _le32(8, 512)  # hdrlen
         _le32(12, actual_height)  # height
-        _le32(16, actual_width)   # width
-        _le32(20, bpp)           # bpp (bits per pixel per plane)
-        _le32(24, color_space)   # colorSpace (1=sGray, 2=sRGB)
-        _le32(28, bpp)           # bitsPerColor
-        _le32(32, num_colors)    # numColors
-        _le32(36, 0)             # reserved
-        _le32(40, 0)             # device color space
-        _le32(44, 0)             # reserved
-        _le32(48, 0)             # reserved
-        _le32(52, 0)             # reserved
-        _le32(56, 0)             # reserved
-        _le32(60, 0)             # reserved
-        _le32(64, 0)             # reserved
-        _le32(68, 0)             # reserved
+        _le32(16, actual_width)  # width
+        _le32(20, bpp)  # bpp (bits per pixel per plane)
+        _le32(24, color_space)  # colorSpace (1=sGray, 2=sRGB)
+        _le32(28, bpp)  # bitsPerColor
+        _le32(32, num_colors)  # numColors
+        _le32(36, 0)  # reserved
+        _le32(40, 0)  # device color space
+        _le32(44, 0)  # reserved
+        _le32(48, 0)  # reserved
+        _le32(52, 0)  # reserved
+        _le32(56, 0)  # reserved
+        _le32(60, 0)  # reserved
+        _le32(64, 0)  # reserved
+        _le32(68, 0)  # reserved
         _le32(72, bytes_per_line_padded)  # bytesPerLine (padded)
-        _le32(76, 0)             # reserved
-        _le32(80, 0)             # renderingIntent
+        _le32(76, 0)  # reserved
+        _le32(80, 0)  # renderingIntent
         # Rest of header stays zeroed
 
         # ── Raster data ──
@@ -112,7 +112,7 @@ def _image_to_pwg_raster(
             for x in range(actual_width):
                 pixel = pixels[row_start + x]
                 if color_mode == "srgb_8":
-                    row_bytes[x * 3] = pixel[0]     # R
+                    row_bytes[x * 3] = pixel[0]  # R
                     row_bytes[x * 3 + 1] = pixel[1]  # G
                     row_bytes[x * 3 + 2] = pixel[2]  # B
                 else:
@@ -122,7 +122,7 @@ def _image_to_pwg_raster(
         return bytes(header) + bytes(raster)
 
     except ImportError:
-        _LOGGER.error(
+        _LOGGER.exception(
             "Pillow (PIL) not available - cannot convert images to PWG-Raster. "
             "Install with: pip install Pillow"
         )
@@ -130,7 +130,6 @@ def _image_to_pwg_raster(
 
 
 class EpsonIppClient:
-
     def __init__(self, host: str, port: int = 631, use_ssl: bool = True):
         self.host = host
         self.port = port
@@ -138,7 +137,7 @@ class EpsonIppClient:
         self._printer_uri = None
         self._path = None
 
-    def _build_request(self, operation_id: int, printer_uri: str = None) -> bytes:
+    def _build_request(self, operation_id: int, printer_uri: str | None = None) -> bytes:
         """Build an IPP request binary body."""
         parts = []
         # Version 2.0
@@ -186,9 +185,7 @@ class EpsonIppClient:
         parts.append(bytes([TAG_END]))
         return b"".join(parts)
 
-    def _send_request(
-        self, path: str, body: bytes, timeout: int = 5
-    ) -> bytes | None:
+    def _send_request(self, path: str, body: bytes, timeout: int = 5) -> bytes | None:
         """Send IPP request via HTTP and return response body.
 
         Args:
@@ -225,7 +222,7 @@ class EpsonIppClient:
                     if not chunk:
                         break
                     data += chunk
-                except socket.timeout:
+                except TimeoutError:
                     break
             sock.close()
         except (OSError, ssl.SSLError) as err:
@@ -294,7 +291,7 @@ class EpsonIppClient:
         return attrs, offset
 
     @staticmethod
-    def _decode_value(tag: int, val_raw: bytes, attr_name: str):
+    def _decode_value(tag: int, val_raw: bytes, attr_name: str):  # noqa: ARG004
         """Decode an IPP attribute value."""
         # Out-of-band values (0x10-0x1F)
         if tag == 0x10:
@@ -350,7 +347,7 @@ class EpsonIppClient:
         # Unknown - try as string
         try:
             return val_raw.decode("utf-8", errors="replace")
-        except Exception:
+        except UnicodeError:
             return val_raw
 
     def discover(self) -> str | None:
@@ -361,9 +358,9 @@ class EpsonIppClient:
 
         for path in IPP_PATHS:
             for port, use_ssl, scheme in [
-                (saved_port, True, "ipps"),   # IPPS on configured port
-                (saved_port, False, "ipp"),   # IPP on configured port
-                (443, True, "ipps"),          # IPPS on 443
+                (saved_port, True, "ipps"),  # IPPS on configured port
+                (saved_port, False, "ipp"),  # IPP on configured port
+                (443, True, "ipps"),  # IPPS on 443
             ]:
                 self.port = port
                 self.use_ssl = use_ssl
@@ -380,8 +377,7 @@ class EpsonIppClient:
                         self._printer_uri = uri
                         self._path = path
                         _LOGGER.info(
-                            "Discovered Epson printer at %s (port %d, SSL=%s)",
-                            uri, port, use_ssl
+                            "Discovered Epson printer at %s (port %d, SSL=%s)", uri, port, use_ssl
                         )
                         return uri
 
@@ -390,9 +386,7 @@ class EpsonIppClient:
         return None
 
     @staticmethod
-    def _resolve_format_and_data(
-        document_data: bytes, document_format: str
-    ) -> tuple[bytes, str]:
+    def _resolve_format_and_data(document_data: bytes, document_format: str) -> tuple[bytes, str]:
         """Auto-convert image data to PWG-Raster if needed.
 
         Returns (converted_data, effective_format).
@@ -403,12 +397,11 @@ class EpsonIppClient:
         is_bmp = document_data[:2] == b"BM"
 
         if document_format in ("image/jpeg", "image/png", "image/bmp") or (
-            document_format == "application/octet-stream"
-            and (is_jpeg or is_png or is_bmp)
+            document_format == "application/octet-stream" and (is_jpeg or is_png or is_bmp)
         ):
             _LOGGER.info(
                 "Auto-converting %s to image/pwg-raster",
-                "JPEG" if is_jpeg else "PNG" if is_png else "BMP" if is_bmp else document_format
+                "JPEG" if is_jpeg else "PNG" if is_png else "BMP" if is_bmp else document_format,
             )
             converted = _image_to_pwg_raster(document_data, 0, 0)
             if converted:
@@ -523,9 +516,7 @@ class EpsonIppClient:
         ipp_header = b"".join(parts)
         body = ipp_header + resolved_data
 
-        resp = self._send_request(
-            self._path or "/ipp/print", body, timeout=120
-        )
+        resp = self._send_request(self._path or "/ipp/print", body, timeout=120)
 
         # ── Parse response ──
         if not resp or len(resp) < 8:

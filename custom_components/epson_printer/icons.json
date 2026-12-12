@@ -1,6 +1,12 @@
 {
   "entity": {
     "sensor": {
+      "connection_status": {
+        "default": "mdi:lan-connect",
+        "state": {
+          "offline": "mdi:lan-disconnect"
+        }
+      },
       "pages_total": {
         "default": "mdi:file-document-multiple"
       },

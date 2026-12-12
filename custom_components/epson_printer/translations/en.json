@@ -1,18 +1,25 @@
 {
   "config": {
     "step": {
-      "user": {
+      "manual_ip": {
+        "title": "Manual IP address",
+        "description": "Enter the printer's LAN IP address (shown on the printer's network settings page).",
         "data": {
-          "host": "Host",
-          "name": "Name",
-          "scheme": "Scheme",
-          "port": "Port"
+          "host": "Host"
+        }
+      },
+      "select_printer": {
+        "title": "Select printer",
+        "description": "{count} Epson printer(s) found on your network.",
+        "data": {
+          "printer": "Printer"
         }
       }
     },
     "error": {
       "cannot_connect": "Cannot connect to printer",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "no_unique_id": "Could not read a serial number or IPP UUID from this printer, so no stable unique ID can be created (an IP change would duplicate the device). Setup refused — check that the model is supported and its web UI is reachable."
     },
     "abort": {
       "already_configured": "This printer is already configured"
@@ -22,13 +29,22 @@
     "step": {
       "init": {
         "data": {
-          "scan_interval": "Polling interval (seconds)"
+          "scan_interval": "Polling interval (minutes). While the printer is offline only its status page is checked, at twice this interval.",
+          "convert_office": "Convert Office documents (requires LibreOffice)",
+          "soffice_path": "LibreOffice executable path"
         }
       }
     }
   },
   "entity": {
     "sensor": {
+      "connection_status": {
+        "name": "Connection status",
+        "state": {
+          "online": "Online",
+          "offline": "Offline"
+        }
+      },
       "pages_total": { "name": "Pages printed" },
       "pages_bw": { "name": "Pages B&W" },
       "pages_color": { "name": "Pages color" },

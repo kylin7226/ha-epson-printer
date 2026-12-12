@@ -7,14 +7,14 @@ import os
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
     CONF_CONVERT_OFFICE,
-    CONF_HOST,
     CONF_IPP_UUID,
     CONF_SOFFICE_PATH,
+    DATA_PRODUCT,
     DEFAULT_SOFFICE_PATH,
     DOMAIN,
     IPP_DOMAIN,
@@ -29,11 +29,26 @@ from .const import (
 from .control import EpsonPrinterControl
 from .coordinator import EpsonPrinterCoordinator
 from .ipp_client import EpsonIppClient
+from .offline import has_data
 from .print_router import route_print
 
 _LOGGER = logging.getLogger(__name__)
 
+type EpsonConfigEntry = ConfigEntry[EpsonPrinterCoordinator]
+
 PLATFORMS: list[Platform] = [Platform.SENSOR]
+
+# All actions this integration registers, in one place so unloading the last
+# entry can remove them again.
+_SERVICES: tuple[str, ...] = (
+    SERVICE_PRINT_TEXT,
+    SERVICE_PRINT_FILE,
+    SERVICE_IPP_PRINT_FILE,
+    SERVICE_CLEAN_PRINTHEAD,
+    SERVICE_NOZZLE_CHECK,
+    SERVICE_INITIALIZE,
+    SERVICE_PRINT,
+)
 
 
 def _find_ipp_identifier(hass: HomeAssistant, host: str) -> str | None:
@@ -55,7 +70,7 @@ def _find_ipp_identifier(hass: HomeAssistant, host: str) -> str | None:
     return None
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: EpsonConfigEntry) -> bool:
     """Set up Epson Printer from a config entry."""
     host = entry.data.get(CONF_HOST)
     if host:
@@ -75,27 +90,70 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = EpsonPrinterCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    # Modern per-entry storage: typed, no global hass.data registry.
+    entry.runtime_data = coordinator
 
     # Register RAW print control services
-    _register_services(hass, entry)
+    _register_services(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _schedule_entity_backfill(hass, entry, coordinator)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: EpsonConfigEntry) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        # Actions are registered globally (once), so they must be removed with
+        # the last entry — otherwise they survive an uninstall until restart.
+        if len(hass.config_entries.async_entries(DOMAIN)) <= 1:
+            for service in _SERVICES:
+                hass.services.async_remove(DOMAIN, service)
     return unload_ok
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _async_update_listener(hass: HomeAssistant, entry: EpsonConfigEntry) -> None:
     """Reload when options change."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+@callback
+def _schedule_entity_backfill(
+    hass: HomeAssistant,
+    entry: EpsonConfigEntry,
+    coordinator: EpsonPrinterCoordinator,
+) -> None:
+    """Reload once when the first successful poll reveals the printer's data.
+
+    Entities are built from the data known at setup time. If the printer was
+    offline (or asleep) during startup, model-specific entities — ink colours,
+    function counters, diagnostics — could not be created yet. A single reload
+    after the printer answers backfills them, so the user never has to restart
+    Home Assistant by hand.
+    """
+    if has_data((coordinator.data or {}).get(DATA_PRODUCT)):
+        return
+
+    reload_scheduled = False
+
+    @callback
+    def _maybe_reload() -> None:
+        nonlocal reload_scheduled
+        if reload_scheduled or not has_data(
+            (coordinator.data or {}).get(DATA_PRODUCT)
+        ):
+            return
+        reload_scheduled = True
+        _LOGGER.info(
+            "Printer data became available for %s; reloading once to create the "
+            "full entity set",
+            entry.data[CONF_HOST],
+        )
+        hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
+
+    entry.async_on_unload(coordinator.async_add_listener(_maybe_reload))
 
 
 # ── Service registration ───────────────────────────────────────────────────
@@ -112,30 +170,31 @@ def _resolve_printer_entry_id(
 
     Returns ``None`` when no entry is configured or found.
     """
-    entries = hass.data.get(DOMAIN, {})
+    entries = hass.config_entries.async_entries(DOMAIN)
 
     # 1. Explicit entry_id
     entry_id = str(call.data.get("entry_id", "") or "")
-    if entry_id and entry_id in entries:
-        return entry_id
+    for entry in entries:
+        if entry.entry_id == entry_id:
+            return entry.entry_id
 
     # 2. Match by host
     host = str(call.data.get("host", "") or "")
     if host:
-        for eid, coordinator in entries.items():
-            if coordinator.entry.data.get(CONF_HOST) == host:
-                return eid
+        for entry in entries:
+            if entry.data.get(CONF_HOST) == host:
+                return entry.entry_id
 
     # 3. First available entry
-    for eid in entries:
-        return eid
+    for entry in entries:
+        return entry.entry_id
 
     _LOGGER.error("No Epson printer entries configured")
     return None
 
 
-def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Register all print/control services (register once)."""
+def _register_services(hass: HomeAssistant) -> None:
+    """Register all print/control actions (register once)."""
 
     if hass.services.has_service(DOMAIN, SERVICE_PRINT_TEXT):
         return

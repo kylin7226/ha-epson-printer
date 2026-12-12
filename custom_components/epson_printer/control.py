@@ -1,8 +1,8 @@
 """Raw printer control via JetDirect port 9100."""
 
 import logging
-import socket
 import os
+import socket
 
 from .const import ESC_COMMANDS
 
@@ -26,13 +26,13 @@ class EpsonPrinterControl:
             sock.close()
             _LOGGER.debug("Sent %d bytes to printer", len(data))
             return True
-        except OSError as err:
-            _LOGGER.error("Failed to send to printer: %s", err)
+        except OSError:
+            _LOGGER.exception("Failed to send to printer")
             return False
 
     def print_text(self, text: str) -> bool:
         """Print plain text.
-        
+
         Sends text with a form feed to eject the page.
         """
         data = text.encode("utf-8", errors="replace")
@@ -41,7 +41,7 @@ class EpsonPrinterControl:
 
     def print_file(self, filepath: str) -> bool:
         """Print a file (PDF, image, etc.).
-        
+
         The printer must support the file format natively.
         For best results, use printer-native formats.
         """
@@ -53,8 +53,8 @@ class EpsonPrinterControl:
             with open(filepath, "rb") as f:
                 data = f.read()
             return self._send_raw(data)
-        except OSError as err:
-            _LOGGER.error("Failed to read file: %s", err)
+        except OSError:
+            _LOGGER.exception("Failed to read file: %s", filepath)
             return False
 
     def clean_printhead(self, deep: bool = False) -> bool:
