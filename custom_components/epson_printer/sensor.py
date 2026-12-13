@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import CONF_HOST, PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -41,6 +41,7 @@ from .const import (
     KEY_FIRMWARE,
     KEY_FIRST_PRINT_DATE,
     KEY_INK_LEVELS,
+    KEY_IP_ADDRESS,
     KEY_MAC_ADDRESS,
     KEY_MAINTENANCE_BOX,
     KEY_PAGES_BW,
@@ -536,6 +537,20 @@ async def async_setup_entry(
         CONNECTION_DESCRIPTION,
         PRINT_STATUS_DESCRIPTION,
     ]
+
+    # The address is configuration, not something the printer reports, so it is
+    # always available — even while the printer is switched off.
+    host = entry.data[CONF_HOST]
+    descriptions.append(
+        EpsonSensorDescription(
+            key=KEY_IP_ADDRESS,
+            translation_key="ip_address",
+            icon="mdi:ip-network",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            value_fn=lambda _d, host=host: host,
+        )
+    )
+
     descriptions += list(STATUS_DESCRIPTIONS)
 
     if enable_pages:
@@ -638,6 +653,9 @@ class EpsonPrinterSensor(EpsonPrinterEntity, SensorEntity):
         if self.entity_description.key == KEY_PRINT_STATUS:
             raw = _product(data, KEY_PRINTER_STATUS)
             return {"raw_status": raw} if raw else None
+
+        if self.entity_description.key == KEY_IP_ADDRESS:
+            return {"url": f"{self.coordinator.base_url}/"}
 
         if self.entity_description.key != KEY_CONNECTION_STATUS:
             return None

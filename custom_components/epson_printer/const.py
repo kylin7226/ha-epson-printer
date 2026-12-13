@@ -152,6 +152,10 @@ LANGUAGE_KEYS: Final = (
 # Product status keys
 # ---------------------------------------------------------------------------
 KEY_PRINTER_STATUS: Final = "printer_status"
+# The printer's address. Always known (it comes from the config entry), so this
+# sensor is always created — it makes the address visible and copyable in the
+# UI, next to the clickable "visit" link the device page already has.
+KEY_IP_ADDRESS: Final = "ip_address"
 # Normalised printing state, derived from the HTTP status text. The raw text
 # ("Available." / "Printing." / …) is model- and language-dependent, which
 # makes it useless in automations; this enum is stable.

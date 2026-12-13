@@ -59,6 +59,7 @@
         }
       },
       "pages_total": { "name": "Pages printed" },
+      "ip_address": { "name": "IP address" },
       "pages_bw": { "name": "Pages B&W" },
       "pages_color": { "name": "Pages color" },
       "pages_simplex": { "name": "Pages simplex" },

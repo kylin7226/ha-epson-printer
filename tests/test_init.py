@@ -8,6 +8,7 @@ import aiohttp
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -258,3 +259,33 @@ async def test_refresh_button_triggers_an_immediate_poll(hass, aioclient_mock):
     await hass.async_block_till_done()
 
     assert len(aioclient_mock.mock_calls) > calls_before
+
+
+async def test_ip_address_sensor_and_device_link(hass, aioclient_mock):
+    """The printer address is visible as a sensor and as a clickable link."""
+    _mock_printer(aioclient_mock)
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.epson_printer.ipp_client.EpsonIppClient.get_printer_attributes",
+        return_value={"printer-state": 3},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    ip_id = _state_id(hass, "_ip_address")
+    assert ip_id is not None, "expected an IP address sensor"
+    state = hass.states.get(ip_id)
+    assert state.state == HOST
+    assert state.attributes["url"] == f"http://{HOST}/"
+
+    # The device page gets the clickable "visit" link from configuration_url.
+    registry = dr.async_get(hass)
+    devices = [
+        d
+        for d in registry.devices.values()
+        if (d.configuration_url or "").startswith(f"http://{HOST}")
+    ]
+    assert devices, "expected the device to carry a configuration_url"
+    assert devices[0].configuration_url == f"http://{HOST}/"

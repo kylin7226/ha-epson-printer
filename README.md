@@ -151,6 +151,15 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 |-----------|------|
 | `refresh` | 立即轮询一次打印机，不用等下一个轮询周期 |
 
+### IP 地址（sensor，默认启用）
+
+| 实体键 | 说明 |
+|-----------|------|
+| `ip_address` | 打印机地址，来自配置项本身，**始终有值**（打印机离线也在）；属性 `url` 是完整的网页地址 |
+
+> 想点一下就打开打印机网页：进**设备页**，右上角有「访问」链接 —— 那是 `configuration_url`，指向 `http://<IP>/`。
+> 传感器本身在 HA 里不可点击，所以「访问」入口放在设备页；`ip_address` 负责让地址可见、可复制。
+
 ### 连接状态（sensor，默认启用）
 
 | 实体键 | 状态 | 说明 |
@@ -437,6 +446,7 @@ Add **Epson Printer** from **Settings → Devices & Services**. mDNS auto-discov
 
 - **Print status (sensor, enabled)**: `print_status` — `idle` / `printing` / `error` / `offline`, scraped over HTTP and normalised so automations need no string matching; `raw_status` attribute holds the original text
 - **Refresh (button, enabled)**: `refresh` — poll the printer immediately instead of waiting for the next interval
+- **IP address (sensor, enabled)**: `ip_address` — always available (it comes from the config entry); the `url` attribute holds the full web UI URL. The device page carries the clickable "visit" link via `configuration_url`
 - **Connection status (sensor, enabled)**: `connection_status` — `Online` / `Offline` (all other entities keep their last values while offline); `last_success` / `last_online` / `last_offline` attributes hold the timestamps
 - **Ink (4, enabled)**: `ink_k`, `ink_c`, `ink_m`, `ink_y`
 - **Page counters (5, needs the "page counters" switch)**: `pages_total` (enabled), `pages_bw` / `pages_color` / `pages_duplex` / `pages_simplex` (disabled)

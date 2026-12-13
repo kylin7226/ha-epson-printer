@@ -59,6 +59,7 @@
         }
       },
       "pages_total": { "name": "已打印页数" },
+      "ip_address": { "name": "IP 地址" },
       "pages_bw": { "name": "黑白页数" },
       "pages_color": { "name": "彩色页数" },
       "pages_simplex": { "name": "单面页数" },

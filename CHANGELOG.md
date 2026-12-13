@@ -23,6 +23,10 @@
   right now, scraped over HTTP and normalised to `idle` / `printing` / `error` /
   `offline`, so automations do not have to match a model-specific string such
   as `Available.`. The raw text is exposed as the `raw_status` attribute
+- **`ip_address` sensor** — the printer's address, always available (it comes
+  from the config entry, not from the printer), with the full web UI URL in the
+  `url` attribute. The device page already carries a clickable link via
+  `configuration_url`
 - **`button.refresh`** — polls the printer immediately instead of waiting for
   the next interval (uses `async_refresh`, so a press is never swallowed by the
   request-refresh cooldown)
