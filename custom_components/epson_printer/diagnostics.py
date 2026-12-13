@@ -1,8 +1,9 @@
 """Diagnostics support for Epson Printer.
 
 Dumps the coordinator payload (parsed status + page counters + IPP attributes)
-with the identifying values redacted, so a bug report can be debugged without
-leaking serial numbers, MAC addresses or the LAN address.
+together with the connection details. The LAN address is kept on purpose — it
+is the first thing needed to reproduce a problem — while the serial number, MAC
+address and IPP identifiers stay redacted.
 """
 
 from __future__ import annotations
@@ -14,7 +15,11 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_HOST,
+    CONF_IPP_PORT,
     CONF_IPP_UUID,
+    CONF_PORT,
+    CONF_RAW_PORT,
+    CONF_SCHEME,
     DATA_IPP,
     DATA_LAST_SUCCESS,
     DATA_MAINTENANCE,
@@ -24,8 +29,10 @@ from .const import (
     KEY_SERIAL,
 )
 
+# ``CONF_HOST`` is deliberately NOT redacted: the address is needed to debug a
+# connection problem, and it is only a LAN address. Everything that identifies
+# the physical unit stays hidden.
 TO_REDACT = {
-    CONF_HOST,
     CONF_IPP_UUID,
     KEY_SERIAL,
     KEY_MAC_ADDRESS,
@@ -45,6 +52,14 @@ async def async_get_config_entry_diagnostics(
     data = coordinator.data or {}
 
     return {
+        "network": {
+            "host": entry.data.get(CONF_HOST),
+            "port": entry.data.get(CONF_PORT),
+            "scheme": entry.data.get(CONF_SCHEME),
+            "url": f"{coordinator.base_url}/",
+            "ipp_port": entry.data.get(CONF_IPP_PORT),
+            "raw_port": entry.data.get(CONF_RAW_PORT),
+        },
         "entry": async_redact_data(
             {
                 "data": dict(entry.data),

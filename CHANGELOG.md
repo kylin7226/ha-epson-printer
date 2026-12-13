@@ -27,6 +27,10 @@
   from the config entry, not from the printer), with the full web UI URL in the
   `url` attribute. The device page already carries a clickable link via
   `configuration_url`
+- **Diagnostics now include the connection details** — a `network` block with
+  `host`, `port`, `scheme`, `url`, `ipp_port` and `raw_port`. The LAN address is
+  no longer redacted (it is what a bug report needs); serial number, MAC address
+  and IPP identifiers stay hidden
 - **`button.refresh`** — polls the printer immediately instead of waiting for
   the next interval (uses `async_refresh`, so a press is never swallowed by the
   request-refresh cooldown)

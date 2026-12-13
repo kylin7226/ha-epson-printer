@@ -25,6 +25,9 @@ from custom_components.epson_printer.const import (
     KEY_PAGES_TOTAL,
     KEY_SERIAL,
 )
+from custom_components.epson_printer.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -289,3 +292,28 @@ async def test_ip_address_sensor_and_device_link(hass, aioclient_mock):
     ]
     assert devices, "expected the device to carry a configuration_url"
     assert devices[0].configuration_url == f"http://{HOST}/"
+
+
+async def test_diagnostics_expose_ip_but_redact_identity(hass, aioclient_mock):
+    """The LAN address is in the diagnostics; serial/MAC stay hidden."""
+    _mock_printer(aioclient_mock)
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.epson_printer.ipp_client.EpsonIppClient.get_printer_attributes",
+        return_value={"printer-state": 3},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert result["network"]["host"] == HOST
+    assert result["network"]["url"] == f"http://{HOST}/"
+    assert result["network"]["scheme"] == "http"
+    assert result["network"]["port"] == 80
+
+    # The address is no longer redacted, the physical identity still is.
+    assert result["entry"]["data"]["host"] == HOST
+    assert result["product"]["serial"] == "**REDACTED**"
