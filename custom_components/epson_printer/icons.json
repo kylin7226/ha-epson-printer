@@ -127,6 +127,11 @@
       "ink_cl": {
         "default": "mdi:water"
       }
+    },
+    "button": {
+      "refresh": {
+        "default": "mdi:refresh"
+      }
     }
   },
   "services": {
@@ -141,11 +146,6 @@
     },
     "nozzle_check": {
       "service": "mdi:format-list-bulleted"
-    }
-  },
-  "button": {
-    "refresh": {
-      "default": "mdi:refresh"
     }
   }
 }
