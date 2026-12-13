@@ -31,7 +31,11 @@
         "data": {
           "scan_interval": "轮询间隔（分钟）。打印机离线时只检查状态页，间隔为此值的 2 倍。",
           "convert_office": "转换 Office 文档（需安装 LibreOffice）",
-          "soffice_path": "LibreOffice 可执行文件路径"
+          "soffice_path": "LibreOffice 可执行文件路径",
+          "enable_pages": "页数统计（仅当打印机有维护页时可用）",
+          "enable_ipp": "IPP 传感器与 IPP 打印动作（仅当打印机提供 IPP 服务时可用）",
+          "enable_diagnostics": "诊断类传感器（序列号、MAC、固件、维护箱、扫描器）",
+          "enable_maintenance_actions": "维护动作（清洗打印头、喷嘴检查、初始化）"
         }
       }
     }
@@ -42,6 +46,15 @@
         "name": "连接状态",
         "state": {
           "online": "在线",
+          "offline": "离线"
+        }
+      },
+      "print_status": {
+        "name": "打印状态",
+        "state": {
+          "idle": "空闲",
+          "printing": "打印中",
+          "error": "错误",
           "offline": "离线"
         }
       },
@@ -81,6 +94,9 @@
       "ipp_pages_per_minute": { "name": "IPP 每分钟页数" },
       "paper_source_size": { "name": "纸张来源尺寸" },
       "paper_source_type": { "name": "纸张来源类型" }
+    },
+    "button": {
+      "refresh": { "name": "刷新状态" }
     }
   },
   "services": {

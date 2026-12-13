@@ -31,7 +31,11 @@
         "data": {
           "scan_interval": "Polling interval (minutes). While the printer is offline only its status page is checked, at twice this interval.",
           "convert_office": "Convert Office documents (requires LibreOffice)",
-          "soffice_path": "LibreOffice executable path"
+          "soffice_path": "LibreOffice executable path",
+          "enable_pages": "Page counters (only if the printer has a maintenance page)",
+          "enable_ipp": "IPP sensors and IPP print action (only if the printer runs an IPP service)",
+          "enable_diagnostics": "Diagnostic sensors (serial, MAC, firmware, maintenance box, scanner)",
+          "enable_maintenance_actions": "Maintenance actions (clean printhead, nozzle check, initialize)"
         }
       }
     }
@@ -42,6 +46,15 @@
         "name": "Connection status",
         "state": {
           "online": "Online",
+          "offline": "Offline"
+        }
+      },
+      "print_status": {
+        "name": "Print status",
+        "state": {
+          "idle": "Idle",
+          "printing": "Printing",
+          "error": "Error",
           "offline": "Offline"
         }
       },
@@ -81,6 +94,9 @@
       "scanner_status": { "name": "Scanner status" },
       "paper_source_size": { "name": "Paper source size" },
       "paper_source_type": { "name": "Paper source type" }
+    },
+    "button": {
+      "refresh": { "name": "Refresh status" }
     }
   }
 }

@@ -31,11 +31,19 @@ from zeroconf import ServiceBrowser, ServiceStateChange
 
 from .const import (
     CONF_CONVERT_OFFICE,
+    CONF_ENABLE_DIAGNOSTICS,
+    CONF_ENABLE_IPP,
+    CONF_ENABLE_MAINTENANCE,
+    CONF_ENABLE_PAGES,
     CONF_IPP_UUID,
     CONF_PORT,
     CONF_SCAN_INTERVAL,
     CONF_SCHEME,
     CONF_SOFFICE_PATH,
+    DEFAULT_ENABLE_DIAGNOSTICS,
+    DEFAULT_ENABLE_IPP,
+    DEFAULT_ENABLE_MAINTENANCE,
+    DEFAULT_ENABLE_PAGES,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SOFFICE_PATH,
     DOMAIN,
@@ -383,11 +391,15 @@ class EpsonPrinterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class EpsonPrinterOptionsFlow(config_entries.OptionsFlow):
-    """Polling interval + print-routing options.
+    """Polling interval, print routing, and optional feature switches.
 
     ``scan_interval`` is the full-poll interval in minutes. While the printer
     is offline the integration probes the status page only, at twice that
     interval, so the printer is not hammered while switched off.
+
+    The ``enable_*`` switches control data that not every model can report
+    (page counters, IPP attributes) plus the matching actions. ``printer_status``
+    and the ink levels are always on because every model reports them.
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
@@ -414,6 +426,22 @@ class EpsonPrinterOptionsFlow(config_entries.OptionsFlow):
                 ),
                 vol.Optional(CONF_CONVERT_OFFICE, default=convert): bool,
                 vol.Optional(CONF_SOFFICE_PATH, default=soffice): str,
+                vol.Optional(
+                    CONF_ENABLE_PAGES,
+                    default=options.get(CONF_ENABLE_PAGES, DEFAULT_ENABLE_PAGES),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_IPP,
+                    default=options.get(CONF_ENABLE_IPP, DEFAULT_ENABLE_IPP),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_DIAGNOSTICS,
+                    default=options.get(CONF_ENABLE_DIAGNOSTICS, DEFAULT_ENABLE_DIAGNOSTICS),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_MAINTENANCE,
+                    default=options.get(CONF_ENABLE_MAINTENANCE, DEFAULT_ENABLE_MAINTENANCE),
+                ): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

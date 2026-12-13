@@ -12,6 +12,8 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.epson_printer.const import (
+    CONF_ENABLE_IPP,
+    CONF_ENABLE_PAGES,
     CONF_HOST,
     CONF_IPP_UUID,
     CONF_NAME,
@@ -55,7 +57,12 @@ def _entry(**overrides) -> MockConfigEntry:
         CONF_IPP_UUID: "ABC12345DE",
     }
     data.update(overrides)
-    return MockConfigEntry(domain=DOMAIN, unique_id="ABC12345DE", data=data)
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="ABC12345DE",
+        data=data,
+        options={CONF_ENABLE_PAGES: True, CONF_ENABLE_IPP: True},
+    )
 
 
 def _mock_printer(aioclient_mock) -> None:
@@ -152,6 +159,58 @@ async def test_offline_startup_keeps_entities_available(hass, aioclient_mock):
     assert "last_success" not in attributes
 
 
+async def test_feature_switches_gate_entities_and_actions(hass, aioclient_mock):
+    """Optional groups are opt-in: off by default, on when the switch is set."""
+    _mock_printer(aioclient_mock)
+    entry = _entry()
+    entry.add_to_hass(hass)
+    # Start from the real defaults: pages and IPP both off.
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_ENABLE_PAGES: False, CONF_ENABLE_IPP: False}
+    )
+
+    with patch(
+        "custom_components.epson_printer.ipp_client.EpsonIppClient.get_printer_attributes",
+        return_value={"printer-state": 3},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    # Core data is always there: connection state, ink, HTTP printer status.
+    assert _state_id(hass, "_connection_status") is not None
+    assert _state_id(hass, "_ink_k") is not None
+    assert _state_id(hass, "_printer_status") is not None
+
+    # Gated groups are absent while the switch is off.
+    assert _state_id(hass, "_pages_total") is None
+    assert _state_id(hass, "_ipp_state") is None
+
+    # RAW print + maintenance actions stay available; IPP print does not.
+    assert hass.services.has_service(DOMAIN, "print")
+    assert hass.services.has_service(DOMAIN, "clean_printhead")
+    assert not hass.services.has_service(DOMAIN, "ipp_print_file")
+
+
+async def test_feature_switches_can_be_turned_on(hass, aioclient_mock):
+    """Enabling the switches creates the optional entities and the IPP action."""
+    _mock_printer(aioclient_mock)
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.epson_printer.ipp_client.EpsonIppClient.get_printer_attributes",
+        return_value={"printer-state": 3},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert _state_id(hass, "_pages_total") is not None
+    assert _state_id(hass, "_ipp_state") is not None
+    assert hass.services.has_service(DOMAIN, "ipp_print_file")
+
+
 async def test_scan_interval_option_drives_both_intervals(hass, aioclient_mock):
     """A 2-minute option means 2 min online, 4 min offline."""
     _mock_printer(aioclient_mock)
@@ -176,3 +235,26 @@ async def test_scan_interval_option_drives_both_intervals(hass, aioclient_mock):
     assert attributes["last_online"]
     assert attributes["last_success"]
     assert "last_offline" not in attributes
+
+
+async def test_refresh_button_triggers_an_immediate_poll(hass, aioclient_mock):
+    """Pressing the button polls the printer without waiting for the interval."""
+    _mock_printer(aioclient_mock)
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.epson_printer.ipp_client.EpsonIppClient.get_printer_attributes",
+        return_value={"printer-state": 3},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    button_id = _state_id(hass, "_refresh")
+    assert button_id is not None, "expected a refresh button entity"
+
+    calls_before = len(aioclient_mock.mock_calls)
+    await hass.services.async_call("button", "press", {"entity_id": button_id}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert len(aioclient_mock.mock_calls) > calls_before

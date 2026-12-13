@@ -20,6 +20,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    CONF_ENABLE_DIAGNOSTICS,
+    CONF_ENABLE_IPP,
+    CONF_ENABLE_PAGES,
     CONNECTION_STATES,
     DATA_IPP,
     DATA_LAST_OFFLINE,
@@ -28,6 +31,9 @@ from .const import (
     DATA_MAINTENANCE,
     DATA_ONLINE,
     DATA_PRODUCT,
+    DEFAULT_ENABLE_DIAGNOSTICS,
+    DEFAULT_ENABLE_IPP,
+    DEFAULT_ENABLE_PAGES,
     FUNCTION_KEYS,
     INK_COLORS,
     KEY_CONNECTION_STATUS,
@@ -46,9 +52,15 @@ from .const import (
     KEY_PAGES_SIMPLEX,
     KEY_PAGES_TOTAL,
     KEY_PAPER_SOURCE,
+    KEY_PRINT_STATUS,
     KEY_PRINTER_STATUS,
     KEY_SCANNER_STATUS,
     KEY_SERIAL,
+    PRINT_STATE_ERROR,
+    PRINT_STATE_IDLE,
+    PRINT_STATE_OFFLINE,
+    PRINT_STATE_PRINTING,
+    PRINT_STATES,
     STATE_OFFLINE,
     STATE_ONLINE,
 )
@@ -136,6 +148,56 @@ def _yes_no(value: Any) -> str | None:
     return "Yes" if value else "No"
 
 
+# Substrings that identify an error/warning state. Checked BEFORE the idle
+# keywords, because "unavailable" contains "available".
+_ERROR_HINTS: tuple[str, ...] = (
+    "unavailable",
+    "not available",
+    "error",
+    "jam",
+    "no paper",
+    "out of paper",
+    "paper empty",
+    "cover",
+    "no ink",
+    "ink low",
+    "maintenance",
+    "warning",
+    "offline",
+    "not ready",
+    "busy",
+)
+_IDLE_HINTS: tuple[str, ...] = ("available", "ready", "idle", "waiting", "sleep")
+
+
+def _print_status(data: Mapping[str, Any]) -> str | None:
+    """Normalise the HTTP status text into a stable enum.
+
+    ``printer_status`` holds the model-specific string scraped from the web UI
+    ("Available.", "Printing.", …). Automations cannot reasonably match on
+    that, so this maps it to ``idle`` / ``printing`` / ``error`` / ``offline``.
+    """
+    if not _is_online(data):
+        return PRINT_STATE_OFFLINE
+
+    raw = _product(data, KEY_PRINTER_STATUS)
+    if raw is None:
+        return None
+
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+
+    # "Printing." / "Printing (Copy)" — but not "printer ...".
+    if "printing" in text or text.startswith("print "):
+        return PRINT_STATE_PRINTING
+    if any(hint in text for hint in _ERROR_HINTS):
+        return PRINT_STATE_ERROR
+    if any(hint in text for hint in _IDLE_HINTS):
+        return PRINT_STATE_IDLE
+    return None
+
+
 def _parse_date(val: Any) -> date | None:
     """Convert a date string to a date object."""
     if val is None:
@@ -170,6 +232,18 @@ CONNECTION_DESCRIPTION = EpsonSensorDescription(
     device_class=SensorDeviceClass.ENUM,
     options=list(CONNECTION_STATES),
     value_fn=lambda d: STATE_ONLINE if _is_online(d) else STATE_OFFLINE,
+)
+
+# What the printer is doing right now, scraped over HTTP. Normalised to an
+# enum so automations can trigger on "printing" without matching a
+# model-specific string like "Available.".
+PRINT_STATUS_DESCRIPTION = EpsonSensorDescription(
+    key=KEY_PRINT_STATUS,
+    translation_key="print_status",
+    icon="mdi:printer",
+    device_class=SensorDeviceClass.ENUM,
+    options=list(PRINT_STATES),
+    value_fn=_print_status,
 )
 
 PAGE_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
@@ -232,13 +306,51 @@ FUNCTION_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = tuple(
     for name in FUNCTION_KEYS
 )
 
-DIAGNOSTIC_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
+# Core status, scraped over HTTP. Every supported model reports it, so it is
+# always created — this is the one place the printer's own state is shown.
+# Identity fields live here too: they are the same values the device page uses.
+STATUS_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
     EpsonSensorDescription(
         key=KEY_PRINTER_STATUS,
         translation_key="printer_status",
         icon="mdi:printer-check",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: _product(d, KEY_PRINTER_STATUS),
+    ),
+    EpsonSensorDescription(
+        key=KEY_SERIAL,
+        translation_key="serial",
+        icon="mdi:barcode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: _product(d, KEY_SERIAL),
+    ),
+    EpsonSensorDescription(
+        key=KEY_MAC_ADDRESS,
+        translation_key="mac_address",
+        icon="mdi:network",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: _product(d, KEY_MAC_ADDRESS),
+    ),
+    EpsonSensorDescription(
+        key=KEY_EPSON_CONNECT_STATUS,
+        translation_key="epson_connect_status",
+        icon="mdi:wifi-check",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: _product(d, KEY_EPSON_CONNECT_STATUS),
+    ),
+)
+
+# Optional diagnostics. Models without these pages (or without an IPP service)
+# report nothing, so the whole group is behind the "diagnostics" switch and is
+# off by default — no permanently-empty rows in the UI.
+DIAGNOSTIC_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
+    EpsonSensorDescription(
+        key=KEY_FIRMWARE,
+        translation_key="firmware",
+        icon="mdi:chip",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _product(d, KEY_FIRMWARE),
     ),
     EpsonSensorDescription(
         key=KEY_SCANNER_STATUS,
@@ -257,41 +369,12 @@ DIAGNOSTIC_DESCRIPTIONS: tuple[EpsonSensorDescription, ...] = (
         value_fn=lambda d: _product(d, KEY_MAINTENANCE_BOX),
     ),
     EpsonSensorDescription(
-        key=KEY_EPSON_CONNECT_STATUS,
-        translation_key="epson_connect_status",
-        icon="mdi:wifi-check",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda d: _product(d, KEY_EPSON_CONNECT_STATUS),
-    ),
-    EpsonSensorDescription(
         key=KEY_FIRST_PRINT_DATE,
         translation_key="first_print_date",
         icon="mdi:calendar",
         device_class=SensorDeviceClass.DATE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: _parse_date(_maintenance(d, KEY_FIRST_PRINT_DATE)),
-    ),
-    EpsonSensorDescription(
-        key=KEY_FIRMWARE,
-        translation_key="firmware",
-        icon="mdi:chip",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        value_fn=lambda d: _product(d, KEY_FIRMWARE),
-    ),
-    EpsonSensorDescription(
-        key=KEY_SERIAL,
-        translation_key="serial",
-        icon="mdi:barcode",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda d: _product(d, KEY_SERIAL),
-    ),
-    EpsonSensorDescription(
-        key=KEY_MAC_ADDRESS,
-        translation_key="mac_address",
-        icon="mdi:network",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda d: _product(d, KEY_MAC_ADDRESS),
     ),
 )
 
@@ -370,6 +453,13 @@ async def async_setup_entry(
     _LOGGER.debug("sensor.async_setup_entry called for %s", entry.entry_id)
     coordinator: EpsonPrinterCoordinator = entry.runtime_data
 
+    # Feature switches. Groups that a given model cannot answer are opt-in, so
+    # the UI only shows entities that can actually hold a value.
+    options = entry.options
+    enable_pages: bool = options.get(CONF_ENABLE_PAGES, DEFAULT_ENABLE_PAGES)
+    enable_ipp: bool = options.get(CONF_ENABLE_IPP, DEFAULT_ENABLE_IPP)
+    enable_diagnostics: bool = options.get(CONF_ENABLE_DIAGNOSTICS, DEFAULT_ENABLE_DIAGNOSTICS)
+
     # Detect which ink colours are actually available on this printer.
     # When the printer happens to be offline at startup (and no cached values
     # exist yet) nothing is known: fall back to the full colour list, but keep
@@ -442,30 +532,37 @@ async def async_setup_entry(
         for lang_key in by_language
     )
 
-    descriptions: list[EpsonSensorDescription] = [CONNECTION_DESCRIPTION]
-    descriptions += list(PAGE_DESCRIPTIONS)
+    descriptions: list[EpsonSensorDescription] = [
+        CONNECTION_DESCRIPTION,
+        PRINT_STATUS_DESCRIPTION,
+    ]
+    descriptions += list(STATUS_DESCRIPTIONS)
 
-    # Only expose function counters the printer actually reports. Many
-    # models publish only a subset (e.g. copy/scan/fax but no print counts),
-    # so creating the rest just yields permanently-unavailable dead entities.
-    for desc in FUNCTION_DESCRIPTIONS:
-        fname = desc.key.split("_", 1)[1]
-        if _function_count(data, fname) is not None:
-            descriptions.append(desc)
+    if enable_pages:
+        descriptions += list(PAGE_DESCRIPTIONS)
+
+        # Only expose function counters the printer actually reports. Many
+        # models publish only a subset (e.g. copy/scan/fax but no print
+        # counts), so creating the rest just yields dead entities.
+        for desc in FUNCTION_DESCRIPTIONS:
+            fname = desc.key.split("_", 1)[1]
+            if _function_count(data, fname) is not None:
+                descriptions.append(desc)
 
     descriptions += list(ink_descriptions)
 
-    # Only expose diagnostic sensors that have a value on this printer
-    # (e.g. scanner_status / maintenance_box are absent on many models).
-    for desc in DIAGNOSTIC_DESCRIPTIONS:
-        if desc.value_fn(data) is not None:
-            descriptions.append(desc)
+    if enable_diagnostics:
+        # Only expose diagnostic sensors that have a value on this printer
+        # (e.g. scanner_status / maintenance_box are absent on many models).
+        for desc in DIAGNOSTIC_DESCRIPTIONS:
+            if desc.value_fn(data) is not None:
+                descriptions.append(desc)
 
     # Paper source (current tray size + media type). Only when the printer
     # actually reports it — many models expose no paper-source page, so
     # building the sensors unconditionally would yield dead entities.
     paper_source = data.get(DATA_PRODUCT, {}).get(KEY_PAPER_SOURCE) or {}
-    if paper_source.get("size") or paper_source.get("type"):
+    if enable_diagnostics and (paper_source.get("size") or paper_source.get("type")):
         descriptions.append(
             EpsonSensorDescription(
                 key="paper_source_size",
@@ -489,9 +586,12 @@ async def async_setup_entry(
             )
         )
 
-    descriptions += list(IPP_DESCRIPTIONS)
-    descriptions += list(size_descriptions)
-    descriptions += list(language_descriptions)
+    if enable_ipp:
+        descriptions += list(IPP_DESCRIPTIONS)
+
+    if enable_pages:
+        descriptions += list(size_descriptions)
+        descriptions += list(language_descriptions)
 
     async_add_entities(EpsonPrinterSensor(coordinator, description) for description in descriptions)
 
@@ -532,10 +632,16 @@ class EpsonPrinterSensor(EpsonPrinterEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose when the printer was last seen, and since when it is offline."""
+        """Expose when the printer was last seen, and the raw status text."""
+        data = self.coordinator.data or {}
+
+        if self.entity_description.key == KEY_PRINT_STATUS:
+            raw = _product(data, KEY_PRINTER_STATUS)
+            return {"raw_status": raw} if raw else None
+
         if self.entity_description.key != KEY_CONNECTION_STATUS:
             return None
-        data = self.coordinator.data or {}
+
         attributes = {
             "last_success": data.get(DATA_LAST_SUCCESS),
             "last_online": data.get(DATA_LAST_ONLINE),

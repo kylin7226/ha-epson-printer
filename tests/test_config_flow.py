@@ -16,6 +16,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.epson_printer.const import (
     CONF_CONVERT_OFFICE,
+    CONF_ENABLE_DIAGNOSTICS,
+    CONF_ENABLE_IPP,
+    CONF_ENABLE_MAINTENANCE,
+    CONF_ENABLE_PAGES,
     CONF_HOST,
     CONF_IPP_UUID,
     CONF_SCAN_INTERVAL,
@@ -170,16 +174,41 @@ async def test_options_flow_exposes_scan_interval(hass):
     assert CONF_SCAN_INTERVAL in keys
     assert CONF_CONVERT_OFFICE in keys
     assert CONF_SOFFICE_PATH in keys
+    # Feature switches for data not every model can report.
+    assert CONF_ENABLE_PAGES in keys
+    assert CONF_ENABLE_IPP in keys
+    assert CONF_ENABLE_DIAGNOSTICS in keys
+    assert CONF_ENABLE_MAINTENANCE in keys
 
     # Defaults to 5 minutes.
     default = next(k.default() for k in schema if str(k) == CONF_SCAN_INTERVAL)
     assert default == 5
 
+    # Pages / IPP / diagnostics start off; maintenance actions start on.
+    flags = {
+        str(k): k.default()
+        for k in schema
+        if str(k)
+        in (CONF_ENABLE_PAGES, CONF_ENABLE_IPP, CONF_ENABLE_DIAGNOSTICS, CONF_ENABLE_MAINTENANCE)
+    }
+    assert flags == {
+        CONF_ENABLE_PAGES: False,
+        CONF_ENABLE_IPP: False,
+        CONF_ENABLE_DIAGNOSTICS: False,
+        CONF_ENABLE_MAINTENANCE: True,
+    }
+
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SCAN_INTERVAL: 2, CONF_CONVERT_OFFICE: True}
+        result["flow_id"],
+        {
+            CONF_SCAN_INTERVAL: 2,
+            CONF_CONVERT_OFFICE: True,
+            CONF_ENABLE_PAGES: True,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_SCAN_INTERVAL] == 2
+    assert result["data"][CONF_ENABLE_PAGES] is True
 
 
 async def test_options_flow_rejects_out_of_range_interval(hass):

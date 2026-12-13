@@ -33,6 +33,8 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 - **⏱️ 自适应轮询间隔** —— 在线时按选项里配置的间隔（默认 5 分钟）**全量**拉取；离线时自动放慢到该间隔的 **2 倍**（默认 10 分钟），且只探测状态页（不查维护页、不查 IPP），恢复在线后立刻切回
 - **📴 离线友好** —— 打印机没开机 / 待机 / 掉线时**不会**变成「不可用」、也不会刷错误日志：所有实体保持最后一次读到的数值（墨量、页数等），只有「连接状态」实体从「在线」转为「离线」，并记录上线 / 离线的时间点
 - **🔍 自动发现** —— 支持 mDNS / zeroconf 局域网发现，也可手动输入 IP
+- **🖨️ 打印状态** —— `print_status` 归一化为「空闲 / 打印中 / 错误 / 离线」，采值走 HTTP，自动化可直接判断是否在打印；`refresh` 按钮可立即轮询一次，不用等下一个周期
+- **🎚️ 功能开关** —— 机型读不到的数据（页数统计、IPP 实时状态、诊断信息）默认关闭，按需在选项里打开；关掉的组不会创建实体、也不会注册动作，界面不会出现永远 `unknown` 的行
 - **🎨 官方品牌图标** —— 采用爱普生官方图标（`brand/icon.png`、`brand/logo.png`）
 
 ---
@@ -121,12 +123,33 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 | 选项 | 默认值 | 说明 |
 |-------|---------|-------------|
 | **轮询间隔** | `5` | **在线时**的刷新间隔（分钟，可配 1–60）；**离线时自动按此值的 2 倍探测**，且只查状态页 |
+| **页数统计** | 关闭 | 页数 / 功能计数 / 按尺寸 / 按语言。**只有带维护页的机型才有数据**（XP-243/245/247 系列没有） |
+| **IPP 传感器与动作** | 关闭 | `ipp_*` 传感器与 `ipp_print_file` 动作。**只有提供 IPP 服务的机型才有数据**（需 631 端口） |
+| **诊断类传感器** | 关闭 | 固件版本、维护箱、扫描器、首印日期、纸盒类型（多数机型为空） |
+| **维护动作** | 开启 | `clean_printhead` / `nozzle_check` / `initialize`（走 RAW 9100） |
 | **转换 Office 文档** | 关闭 | 开启后可用 `print` 服务打印 Word/Excel（需安装 LibreOffice） |
 | **LibreOffice 路径** | `soffice` | LibreOffice 可执行文件路径（不在 PATH 时填绝对路径） |
+
+> **始终开启**：`connection_status`、`print_status`、四色墨量、`printer_status`（打印机状态原文）、序列号、MAC 地址、Epson Connect 状态 —— 这些所有受支持机型都能上报。
+> 关掉的开关不会创建对应实体、也不会注册对应动作，界面上不会出现点了没反应的按钮。
 
 ---
 
 ## 📊 传感器
+
+### 打印状态（sensor，默认启用）
+
+| 实体键 | 状态 | 说明 |
+|-----------|------|------|
+| `print_status` | `空闲` / `打印中` / `错误` / `离线` | 打印机**当前在做什么**，采值走 HTTP 状态页，归一化成固定枚举 —— 自动化可直接判断「是否在打印」，不用去匹配 `Available.` 这种机型相关原文 |
+
+属性：`raw_status` = HTTP 原文（如 `Available.`）。
+
+### 刷新按钮（button，默认启用）
+
+| 实体键 | 说明 |
+|-----------|------|
+| `refresh` | 立即轮询一次打印机，不用等下一个轮询周期 |
 
 ### 连接状态（sensor，默认启用）
 
@@ -151,7 +174,7 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 | `ink_m` | % | 品红墨量 |
 | `ink_y` | % | 黄色墨量 |
 
-### 打印页数传感器（5）
+### 打印页数传感器（5，需开启「页数统计」开关）
 
 | 实体键 | 单位 | 状态类 | 默认 |
 |-----------|------|-------------|------|
@@ -161,7 +184,9 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 | `pages_duplex` | pages | total_increasing | 禁用 |
 | `pages_simplex` | pages | total_increasing | 禁用 |
 
-### 分页统计传感器（15+，默认禁用）
+> ⚠️ 只有**带维护页**的机型才有这些数据。XP-243/245/247 系列没有维护页，开启开关也只会得到 `unknown`。
+
+### 分页统计传感器（15+，需开启「页数统计」开关）
 
 - **按功能（10）**：`function_bw_print`、`function_color_print`、`function_bw_copy`、`function_color_copy`、`function_bw_scan`、`function_color_scan`、`function_bw_fax`、`function_color_fax`、`function_bw_other`、`function_color_other`
 - **按尺寸（动态）**：`pages_size_*`（如 `pages_size_A4`，按打印机实际报告）
@@ -169,18 +194,18 @@ Home Assistant 爱普生打印机集成 —— 墨水量、打印页数统计、
 
 ### 状态与诊断传感器
 
-| 实体键 | 类别 | 默认 |
-|-----------|--------------|------|
-| `printer_status` | 诊断 | 启用 |
-| `scanner_status` | 诊断 | 启用 |
-| `maintenance_box` | 诊断（%） | 启用 |
-| `epson_connect_status` | 诊断 | 启用 |
-| `first_print_date` | 诊断（日期） | 启用 |
-| `firmware` | 诊断 | 禁用 |
-| `serial` | 诊断 | 启用 |
-| `mac_address` | 诊断 | 启用 |
+| 实体键 | 类别 | 默认 | 分组 |
+|-----------|--------------|------|------|
+| `printer_status` | 诊断 | 启用 | 常开（HTTP 原文） |
+| `serial` | 诊断 | 启用 | 常开 |
+| `mac_address` | 诊断 | 启用 | 常开 |
+| `epson_connect_status` | 诊断 | 启用 | 常开 |
+| `firmware` | 诊断 | 禁用 | 需开启「诊断类传感器」 |
+| `scanner_status` | 诊断 | 禁用 | 需开启「诊断类传感器」 |
+| `maintenance_box` | 诊断（%） | 禁用 | 需开启「诊断类传感器」 |
+| `first_print_date` | 诊断（日期） | 禁用 | 需开启「诊断类传感器」 |
 
-### IPP 传感器（7）
+### IPP 传感器（7，需开启「IPP」开关）
 
 | 实体键 | 默认 | 说明 |
 |-----------|---------|-------------|
@@ -410,13 +435,16 @@ Add **Epson Printer** from **Settings → Devices & Services**. mDNS auto-discov
 
 ## 📊 Sensors
 
-- **Connection status (sensor, enabled)**: `connection_status` — `Online` / `Offline` (all other entities keep their last values while offline); `last_success` attribute holds the timestamp
+- **Print status (sensor, enabled)**: `print_status` — `idle` / `printing` / `error` / `offline`, scraped over HTTP and normalised so automations need no string matching; `raw_status` attribute holds the original text
+- **Refresh (button, enabled)**: `refresh` — poll the printer immediately instead of waiting for the next interval
+- **Connection status (sensor, enabled)**: `connection_status` — `Online` / `Offline` (all other entities keep their last values while offline); `last_success` / `last_online` / `last_offline` attributes hold the timestamps
 - **Ink (4, enabled)**: `ink_k`, `ink_c`, `ink_m`, `ink_y`
-- **Page counters (5)**: `pages_total` (enabled), `pages_bw` / `pages_color` / `pages_duplex` / `pages_simplex` (disabled)
-- **Page breakdown (15+, disabled)**: by function (10: `function_*`), by size (`pages_size_*`), by language (`pages_language_*`)
-- **Status & diagnostic**: `printer_status`, `scanner_status`, `maintenance_box`, `epson_connect_status`, `first_print_date`, `serial`, `mac_address` (enabled); `firmware` (disabled)
-- **IPP (7)**: `ipp_state`, `ipp_accepting_jobs`, `ipp_uptime`, `ipp_queued_jobs` (enabled); `ipp_state_reason`, `ipp_model`, `ipp_pages_per_minute` (disabled)
-- **Paper source (2, disabled)**: `paper_source_size`, `paper_source_type`
+- **Page counters (5, needs the "page counters" switch)**: `pages_total` (enabled), `pages_bw` / `pages_color` / `pages_duplex` / `pages_simplex` (disabled)
+- **Page breakdown (15+, needs the "page counters" switch)**: by function (10: `function_*`), by size (`pages_size_*`), by language (`pages_language_*`)
+- **Always on**: `printer_status`, `serial`, `mac_address`, `epson_connect_status`
+- **Optional diagnostics (needs the "diagnostics" switch)**: `firmware`, `scanner_status`, `maintenance_box`, `first_print_date`
+- **IPP (7, needs the "IPP" switch)**: `ipp_state`, `ipp_accepting_jobs`, `ipp_uptime`, `ipp_queued_jobs` (enabled); `ipp_state_reason`, `ipp_model`, `ipp_pages_per_minute` (disabled)
+- **Paper source (2, needs the "diagnostics" switch)**: `paper_source_size`, `paper_source_type`
 
 ## 🛠️ Services
 

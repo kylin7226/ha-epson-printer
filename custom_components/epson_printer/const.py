@@ -25,6 +25,10 @@ CONF_IPP_UUID: Final = "ipp_uuid"
 CONF_CONVERT_OFFICE: Final = "convert_office"
 CONF_SOFFICE_PATH: Final = "soffice_path"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
+CONF_ENABLE_PAGES: Final = "enable_pages"
+CONF_ENABLE_IPP: Final = "enable_ipp"
+CONF_ENABLE_DIAGNOSTICS: Final = "enable_diagnostics"
+CONF_ENABLE_MAINTENANCE: Final = "enable_maintenance_actions"
 DEFAULT_SOFFICE_PATH: Final = "soffice"
 
 DEFAULT_SCHEME: Final = "http"
@@ -40,6 +44,24 @@ MAX_SCAN_INTERVAL_MINUTES: Final = 60
 # the online interval multiplied by this factor (5 min → 10 min by default).
 OFFLINE_SCAN_MULTIPLIER: Final = 2
 HTTP_TIMEOUT_SECONDS: Final = 15
+
+# ---------------------------------------------------------------------------
+# Optional feature switches
+# ---------------------------------------------------------------------------
+# Not every model can answer every query. A model without a maintenance page
+# has no page counters, and a model without an IPP service has no IPP
+# attributes — creating those entities anyway leaves permanently-`unknown`
+# rows in the UI. Each group is therefore opt-in: the entities (and the
+# matching actions) are only created/registered while the switch is on.
+#
+# ``printer_status`` (scraped over HTTP) and the ink levels are core data that
+# every supported model reports, so they are always on.
+DEFAULT_ENABLE_PAGES: Final = False
+DEFAULT_ENABLE_IPP: Final = False
+DEFAULT_ENABLE_DIAGNOSTICS: Final = False
+# Maintenance actions (clean printhead / nozzle check / initialize) do work
+# over RAW 9100 on the tested models, so they stay on.
+DEFAULT_ENABLE_MAINTENANCE: Final = True
 
 # ---------------------------------------------------------------------------
 # Embedded web UI paths — advanced (fieldset) vs basic (li.tank)
@@ -130,6 +152,20 @@ LANGUAGE_KEYS: Final = (
 # Product status keys
 # ---------------------------------------------------------------------------
 KEY_PRINTER_STATUS: Final = "printer_status"
+# Normalised printing state, derived from the HTTP status text. The raw text
+# ("Available." / "Printing." / …) is model- and language-dependent, which
+# makes it useless in automations; this enum is stable.
+KEY_PRINT_STATUS: Final = "print_status"
+PRINT_STATE_IDLE: Final = "idle"
+PRINT_STATE_PRINTING: Final = "printing"
+PRINT_STATE_ERROR: Final = "error"
+PRINT_STATE_OFFLINE: Final = "offline"
+PRINT_STATES: Final = (
+    PRINT_STATE_IDLE,
+    PRINT_STATE_PRINTING,
+    PRINT_STATE_ERROR,
+    PRINT_STATE_OFFLINE,
+)
 KEY_SCANNER_STATUS: Final = "scanner_status"
 KEY_INK_LEVELS: Final = "ink_levels"
 KEY_MAINTENANCE_BOX: Final = "maintenance_box"

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.4.1] - 2026-12-13
+
+### Added
+
+- Feature switches in the options flow for data that not every model can
+  report. Each group is only created while its switch is on, so the UI never
+  shows rows that can never hold a value:
+  - **Page counters** (off by default) — `pages_*`, `function_*`,
+    `pages_size_*`, `pages_language_*`
+  - **IPP** (off by default) — `ipp_*` sensors **and** the `ipp_print_file`
+    action
+  - **Diagnostics** (off by default) — firmware, maintenance box, scanner
+    status, first print date, paper source
+  - **Maintenance actions** (on by default) — `clean_printhead`,
+    `nozzle_check`, `initialize`
+- `printer_status` and the ink-level sensors are always on: they are scraped
+  over HTTP and every supported model reports them. Serial number, MAC address
+  and Epson Connect status are always on too — the device page uses the same
+  values
+- **`print_status` sensor** (`device_class: enum`) — what the printer is doing
+  right now, scraped over HTTP and normalised to `idle` / `printing` / `error` /
+  `offline`, so automations do not have to match a model-specific string such
+  as `Available.`. The raw text is exposed as the `raw_status` attribute
+- **`button.refresh`** — polls the printer immediately instead of waiting for
+  the next interval (uses `async_refresh`, so a press is never swallowed by the
+  request-refresh cooldown)
+
+### Changed
+
+- Actions are registered per option instead of unconditionally, so a disabled
+  group no longer leaves a button in the UI that cannot work
+- `printer_status` is split out of the diagnostics group and stays available
+  even when diagnostics are switched off
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

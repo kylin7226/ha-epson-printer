@@ -12,9 +12,13 @@ from homeassistant.helpers import device_registry as dr
 
 from .const import (
     CONF_CONVERT_OFFICE,
+    CONF_ENABLE_IPP,
+    CONF_ENABLE_MAINTENANCE,
     CONF_IPP_UUID,
     CONF_SOFFICE_PATH,
     DATA_PRODUCT,
+    DEFAULT_ENABLE_IPP,
+    DEFAULT_ENABLE_MAINTENANCE,
     DEFAULT_SOFFICE_PATH,
     DOMAIN,
     IPP_DOMAIN,
@@ -36,19 +40,34 @@ _LOGGER = logging.getLogger(__name__)
 
 type EpsonConfigEntry = ConfigEntry[EpsonPrinterCoordinator]
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 
-# All actions this integration registers, in one place so unloading the last
-# entry can remove them again.
-_SERVICES: tuple[str, ...] = (
+# All actions this integration can register, grouped by the option that
+# enables them, so unloading the last entry can remove them again.
+_ALWAYS_ON_SERVICES: tuple[str, ...] = (
     SERVICE_PRINT_TEXT,
     SERVICE_PRINT_FILE,
-    SERVICE_IPP_PRINT_FILE,
+    SERVICE_PRINT,
+)
+_IPP_SERVICES: tuple[str, ...] = (SERVICE_IPP_PRINT_FILE,)
+_MAINTENANCE_SERVICES: tuple[str, ...] = (
     SERVICE_CLEAN_PRINTHEAD,
     SERVICE_NOZZLE_CHECK,
     SERVICE_INITIALIZE,
-    SERVICE_PRINT,
 )
+_SERVICES: tuple[str, ...] = (
+    *_ALWAYS_ON_SERVICES,
+    *_IPP_SERVICES,
+    *_MAINTENANCE_SERVICES,
+)
+
+
+def _any_option(hass: HomeAssistant, key: str, default: bool) -> bool:
+    """True when any configured printer has this option enabled."""
+    return any(
+        entry.options.get(key, default)
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
 
 
 def _find_ipp_identifier(hass: HomeAssistant, host: str) -> str | None:
@@ -111,6 +130,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: EpsonConfigEntry) -> bo
         if len(hass.config_entries.async_entries(DOMAIN)) <= 1:
             for service in _SERVICES:
                 hass.services.async_remove(DOMAIN, service)
+        else:
+            # Another printer is still configured: re-sync, because the entry
+            # that just went away may have been the one enabling an optional
+            # action.
+            _register_services(hass)
     return unload_ok
 
 
@@ -194,10 +218,12 @@ def _resolve_printer_entry_id(
 
 
 def _register_services(hass: HomeAssistant) -> None:
-    """Register all print/control actions (register once)."""
+    """Register the print/control actions enabled by the current options.
 
-    if hass.services.has_service(DOMAIN, SERVICE_PRINT_TEXT):
-        return
+    ``print`` / ``print_text`` / ``print_file`` always exist (RAW 9100 works on
+    every model). The IPP and maintenance actions are opt-in, so an action that
+    can never succeed does not show up in the UI as a button that does nothing.
+    """
 
     def _entry_host(call: ServiceCall) -> str | None:
         entry_id = _resolve_printer_entry_id(hass, call)
@@ -319,10 +345,26 @@ def _register_services(hass: HomeAssistant) -> None:
                 result.get("channel"),
             )
 
-    hass.services.async_register(DOMAIN, SERVICE_PRINT_TEXT, _handle_print_text)
-    hass.services.async_register(DOMAIN, SERVICE_PRINT_FILE, _handle_print_file)
-    hass.services.async_register(DOMAIN, SERVICE_IPP_PRINT_FILE, _handle_ipp_print_file)
-    hass.services.async_register(DOMAIN, SERVICE_CLEAN_PRINTHEAD, _handle_clean_printhead)
-    hass.services.async_register(DOMAIN, SERVICE_NOZZLE_CHECK, _handle_nozzle_check)
-    hass.services.async_register(DOMAIN, SERVICE_INITIALIZE, _handle_initialize)
-    hass.services.async_register(DOMAIN, SERVICE_PRINT, _handle_print)
+    handlers = {
+        SERVICE_PRINT_TEXT: _handle_print_text,
+        SERVICE_PRINT_FILE: _handle_print_file,
+        SERVICE_IPP_PRINT_FILE: _handle_ipp_print_file,
+        SERVICE_CLEAN_PRINTHEAD: _handle_clean_printhead,
+        SERVICE_NOZZLE_CHECK: _handle_nozzle_check,
+        SERVICE_INITIALIZE: _handle_initialize,
+        SERVICE_PRINT: _handle_print,
+    }
+
+    enabled = set(_ALWAYS_ON_SERVICES)
+    if _any_option(hass, CONF_ENABLE_IPP, DEFAULT_ENABLE_IPP):
+        enabled.update(_IPP_SERVICES)
+    if _any_option(hass, CONF_ENABLE_MAINTENANCE, DEFAULT_ENABLE_MAINTENANCE):
+        enabled.update(_MAINTENANCE_SERVICES)
+
+    for name, handler in handlers.items():
+        if name in enabled:
+            if not hass.services.has_service(DOMAIN, name):
+                hass.services.async_register(DOMAIN, name, handler)
+        elif hass.services.has_service(DOMAIN, name):
+            _LOGGER.debug("Removing disabled action %s.%s", DOMAIN, name)
+            hass.services.async_remove(DOMAIN, name)

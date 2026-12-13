@@ -67,6 +67,15 @@
       "printer_status": {
         "default": "mdi:printer-check"
       },
+      "print_status": {
+        "default": "mdi:printer",
+        "state": {
+          "idle": "mdi:printer-check",
+          "printing": "mdi:printer",
+          "error": "mdi:alert-circle",
+          "offline": "mdi:printer-off"
+        }
+      },
       "epson_connect_status": {
         "default": "mdi:wifi-check"
       },
@@ -132,6 +141,11 @@
     },
     "nozzle_check": {
       "service": "mdi:format-list-bulleted"
+    }
+  },
+  "button": {
+    "refresh": {
+      "default": "mdi:refresh"
     }
   }
 }
